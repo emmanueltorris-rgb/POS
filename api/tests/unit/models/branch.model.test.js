@@ -782,12 +782,12 @@ describe('BranchModel.getBranchDetails', () => {
     expect(r.data.time_format).toBe('enable');
   });
 
-  test('applies INR default when currency_value is empty', async () => {
+  test('applies KES default when currency_value is empty', async () => {
     const doc = { _id: validObjId(), branch_name: 'X', currency_value: [] };
     mockModel.findById.mockReturnValue({ lean: jest.fn().mockResolvedValue(doc) });
     const r = await bm.getBranchDetails(validId());
-    expect(r.data.currency_value[0].currency_text).toBe('INR');
-    expect(r.data.currency_value[0].currency_sign).toBe('₹');
+    expect(r.data.currency_value[0].currency_text).toBe('KES');
+    expect(r.data.currency_value[0].currency_sign).toBe('KSh');
   });
 
   test('sets razorKey and razorUrl to null when user context is absent', async () => {
@@ -982,6 +982,25 @@ describe('BranchModel.createBranch', () => {
     expect(mockModel.create.mock.calls[0][0].city).toBe('Kochi');
     expect(mockModel.create.mock.calls[0][0].branch_gstin_number).toBe('');
     expect(mockModel.create.mock.calls[0][0].currency_value[0].currency_text).toBe('INR');
+  });
+
+  test('defaults a new outlet with no known country currency to KES', async () => {
+    const branchId = validObjId();
+    mockModel.findOne.mockResolvedValue(null);
+    mockModel.create.mockResolvedValue({ _id: branchId });
+    mockModel.updateOne.mockResolvedValue({});
+    mockUserUpdateMany.mockResolvedValue({});
+    mockUserFindOne.mockReturnValue({
+      select: jest.fn().mockReturnThis(),
+      lean: jest.fn().mockResolvedValue({ branch_access: [] }),
+    });
+
+    await bm.createBranch({ ...data, country: 'Atlantis' }, user);
+
+    expect(mockModel.create.mock.calls[0][0].currency_value[0]).toEqual({
+      currency_text: 'KES',
+      currency_sign: 'KSh',
+    });
   });
 
   test('returns branchList array on success', async () => {

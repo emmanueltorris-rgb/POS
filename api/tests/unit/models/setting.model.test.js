@@ -725,6 +725,32 @@ describe('editGeneralSetting', () => {
     expect(r.data).toHaveProperty('branch_name');
   });
 
+  test('uses KES when no branch currency exists and preserves a saved currency on partial updates', async () => {
+    col.updateOne.mockResolvedValue({ matchedCount: 1, modifiedCount: 1 });
+    await m.editGeneralSetting({ store_name: 'New shop' });
+    expect(col.updateOne.mock.calls[0][1].$set).toMatchObject({
+      currency: 'KSh',
+      currency_text: 'Kenya Shilling / KES or KSh',
+      currency_type: 'KSh',
+      currency_value: [{ currency_text: 'KES', currency_sign: 'KSh' }],
+    });
+
+    col.findOne.mockResolvedValueOnce({
+      currency: '₹',
+      currency_text: 'India Rupee / INR or ₹',
+      currency_type: '₹',
+      currency_value: [{ currency_text: 'INR', currency_sign: '₹' }],
+    });
+    col.updateOne.mockClear();
+    await m.editGeneralSetting({ store_name: 'Existing shop' });
+    expect(col.updateOne.mock.calls[0][1].$set).toMatchObject({
+      currency: '₹',
+      currency_text: 'India Rupee / INR or ₹',
+      currency_type: '₹',
+      currency_value: [{ currency_text: 'INR', currency_sign: '₹' }],
+    });
+  });
+
   test('returns status:false when no branch matched (matchedCount 0)', async () => {
     col.updateOne.mockResolvedValue({ matchedCount: 0, modifiedCount: 0 });
     const r = await m.editGeneralSetting({ store_name: 'Unknown' });

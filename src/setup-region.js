@@ -7,6 +7,8 @@
   const option = (value, text = value) => new Option(text, value);
   data.countries.forEach(row => country.add(option(row[2])));
   data.currencies.forEach(code => currency.add(option(code)));
+  const defaultCurrency = data.currencies.includes('KES') ? 'KES' : '';
+  currency.value = defaultCurrency;
   const zones = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : [];
   zones.forEach(zone => field('qTimezoneList').appendChild(option(zone)));
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
@@ -20,7 +22,7 @@
     field('qState').required = states.length > 0;
     document.querySelector('label[for="qState"]').textContent = states.length ? 'State / province *' : 'State / province';
     if (row && data.currencies.includes(row[3])) currency.value = row[3];
-    else currency.value = '';
+    else currency.value = defaultCurrency;
   }
   // Language is not location (many Indian computers use en-US). Only suggest
   // a country when the device timezone matches one bundled country mapping.
@@ -29,6 +31,7 @@
     const matches = Object.entries(data.timezones).filter(([, zone]) => canonical(zone) === canonical(timezone));
     if (matches.length === 1 && data.countries.some(row => row[2] === matches[0][0])) {
       country.value = matches[0][0]; updateCountry();
+      currency.value = defaultCurrency || currency.value;
     }
   } catch (_) { /* Country remains an explicit choice. */ }
   country.addEventListener('change', updateCountry);

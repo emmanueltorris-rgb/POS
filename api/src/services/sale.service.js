@@ -1114,6 +1114,31 @@ const processSale = async (
       paymentPending = effectiveDue;
     }
 
+    const mpesaTender = [
+      data.payment_mode,
+      ...Object.keys(
+        data.multi_payment && typeof data.multi_payment === 'object' ? data.multi_payment : {}
+      ),
+    ].some((method) =>
+      String(method || '')
+        .split(',')
+        .some((value) => value.replace(/[^a-z]/gi, '').toLowerCase() === 'mpesa')
+    );
+    const verifiedMpesaSale =
+      existingSale?.payment_status === 'Paid' &&
+      String(existingSale.payment_mode || '')
+        .trim()
+        .toLowerCase() === 'm-pesa' &&
+      Boolean(existingSale.mpesa_receipt);
+    if (mpesaTender && !verifiedMpesaSale) {
+      // A cashier-selected tender is not evidence that Safaricom collected it.
+      // The callback path alone can move a new M-Pesa sale to Paid.
+      partialCheck = false;
+      partialBalance = effectiveDue;
+      paymentStatus = 'Unpaid';
+      paymentPending = effectiveDue;
+    }
+
     // Derive paid_amount and balance so Mongoose pre-save hook preserves PHP semantics
     let paidAmount = 0;
     let balance = 0;

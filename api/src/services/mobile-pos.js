@@ -52,7 +52,7 @@ function currency(branch) {
   const code =
     (Array.isArray(value) ? value[0]?.currency_text : '') ||
     String(branch.currency_text || '').match(/\b[A-Z]{3}\b/)?.[0] ||
-    'INR';
+    'KES';
   if (
     new Intl.NumberFormat('en', { style: 'currency', currency: code }).resolvedOptions()
       .maximumFractionDigits !== 2

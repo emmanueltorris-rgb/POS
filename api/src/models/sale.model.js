@@ -1317,7 +1317,11 @@ Sale.sendDailySalesMail = async function (input, shopTransport = null) {
     const config = require('../config');
 
     // Currency sign (fallback)
-    const currency = '₹'; // You can get this from settings if needed
+    const currency =
+      input.data?.branch_details?.currency_value?.[0]?.currency_sign ||
+      input.data?.branch_details?.currency_type ||
+      input.data?.branch_details?.currency ||
+      'KSh';
 
     // Totals + product rows
     const product_values = [];

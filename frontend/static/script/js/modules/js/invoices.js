@@ -858,7 +858,8 @@ PosnicPro.invoices = {
 
     /* --------------------------------------------------------------- PDF -- */
     _pdfMoney: function (n) {
-        return 'Rs ' + Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        var currency = PosnicPro.local.get('currencySign') || 'KSh';
+        return currency + ' ' + Number(n || 0).toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     },
     _dmy: function (v) {
         if (!v) { return ''; }

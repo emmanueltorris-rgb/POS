@@ -148,7 +148,7 @@ PosnicPro.salereport = {
                         $('#view_salereport_page_total').text(row_total);
                         var page_totals = (table.data('current_page') - 1) * table.data('per_page');
                         $('#view_salereport_page_perpage_total').text(page_totals + response.data.list.length);
-                        var currency = PosnicPro.local.get('currencySign');
+                        var currency = PosnicPro.local.get('currencySign') || 'KSh';
                         for (var i = 0; i < response.data.list.length; i++) {
                             var row = response.data.list[i];
                             var row_no = (table.data('current_page') - 1) * table.data('per_page') + i + 1;
@@ -178,7 +178,7 @@ PosnicPro.salereport = {
                                         discountDisplay = discount + '% (' + discountValue.toFixed(2) + ')';
                                     } else {
                                         discountValue = discount * val.item_quantity;
-                                        discountDisplay = '₹ ' + discount + ' (' + discountValue.toFixed(2) + ')';
+                                        discountDisplay = currency + ' ' + discount + ' (' + discountValue.toFixed(2) + ')';
                                     }
                                     updatePrice = ((price * val.item_quantity) - discountValue).toFixed(2);
                                 } else {
@@ -332,7 +332,7 @@ PosnicPro.instantreport = {
                         $('#view_instantreport_page_total').text(row_total);
                         var page_totals = (table.data('current_page') - 1) * table.data('per_page');
                         $('#view_instantreport_page_perpage_total').text(page_totals + response.data.list.length);
-                        var currency = PosnicPro.local.get('currencySign');
+                        var currency = PosnicPro.local.get('currencySign') || 'KSh';
                         for (var i = 0; i < response.data.list.length; i++) {
                             var row = response.data.list[i];
                             var row_no = (table.data('current_page') - 1) * table.data('per_page') + i + 1;
@@ -421,7 +421,7 @@ PosnicPro.instantdetails = {
                 $('#view_instantdetails_page_total').text(row_total);
                 var page_totals = (table.data('current_page') - 1) * table.data('per_page');
                 $('#view_instantdetails_page_perpage_total').text(page_totals + response.data.list.length);
-                var currency = PosnicPro.local.get('currencySign');
+                        var currency = PosnicPro.local.get('currencySign') || 'KSh';
                 var tot = 0;
                 var qty = 0;
                 for (var i = 0; i < response.data.list.length; i++) {

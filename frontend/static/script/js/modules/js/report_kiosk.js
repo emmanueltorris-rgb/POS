@@ -104,7 +104,7 @@ PosnicPro.kioskreport = {
                         $('#view_kioskreport_page_total').text(row_total);
                         var page_totals = (table.data('current_page') - 1) * table.data('per_page');
                         $('#view_kioskreport_page_perpage_total').text(page_totals + response.data.list.length);
-                        var currency = PosnicPro.local.get('currencySign');
+                        var currency = PosnicPro.local.get('currencySign') || 'KSh';
                         for (var i = 0; i < response.data.list.length; i++) {
                             var row = response.data.list[i];
                             var row_no = (table.data('current_page') - 1) * table.data('per_page') + i + 1;
@@ -134,7 +134,7 @@ PosnicPro.kioskreport = {
                                         discountDisplay = discount + '% (' + discountValue.toFixed(2) + ')';
                                     } else {
                                         discountValue = discount * val.item_quantity;
-                                        discountDisplay = '₹ ' + discount + ' (' + discountValue.toFixed(2) + ')';
+                                        discountDisplay = currency + ' ' + discount + ' (' + discountValue.toFixed(2) + ')';
                                     }
                                     updatePrice = ((price * val.item_quantity) - discountValue).toFixed(2);
                                 } else {
@@ -189,7 +189,7 @@ PosnicPro.kioskreport = {
                                         discountDisplay = discount + '% (' + discountValue.toFixed(2) + ')';
                                     } else {
                                         discountValue = discount * value.item_quantity;
-                                        discountDisplay = '₹ ' + discount + ' (' + discountValue.toFixed(2) + ')';
+                                        discountDisplay = currency + ' ' + discount + ' (' + discountValue.toFixed(2) + ')';
                                     }
                                     updatePrice = ((price * value.item_quantity) - discountValue).toFixed(2);
                                 } else {

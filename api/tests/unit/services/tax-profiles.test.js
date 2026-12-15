@@ -116,7 +116,7 @@ describe('buildTaxComponents (T2) - dressing, never computing', () => {
   });
 });
 
-describe('install currency resolution (the INR hardcode fix)', () => {
+describe('install currency resolution (the KES application fallback)', () => {
   const svc = new InstallService();
 
   test('the chosen country gets its own money', () => {
@@ -131,9 +131,9 @@ describe('install currency resolution (the INR hardcode fix)', () => {
     });
   });
 
-  test('unknown or absent countries keep the historical INR default', () => {
-    expect(svc._currencyForCountry('Atlantis').currency_value[0].currency_text).toBe('INR');
-    expect(svc._currencyForCountry('').currency_value[0].currency_text).toBe('INR');
-    expect(svc._currencyForCountry(null).currency_value[0].currency_text).toBe('INR');
+  test('unknown or absent countries use the KES application default', () => {
+    expect(svc._currencyForCountry('Atlantis').currency_value[0].currency_text).toBe('KES');
+    expect(svc._currencyForCountry('').currency_value[0].currency_text).toBe('KES');
+    expect(svc._currencyForCountry(null).currency_value[0].currency_text).toBe('KES');
   });
 });

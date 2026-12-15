@@ -53,6 +53,7 @@ PosnicPro.sales = {
     return_remove: null,
     deleteConfirmation: false,
     paymentOnlyMode: false,
+    mpesaEnabled: false,
     kotPaymentMode: false,
     originalSaleData: null,
     defaultCustomer: true,
@@ -2021,7 +2022,21 @@ PosnicPro.sales = {
                 if (!response || response.type !== 'success' || !Array.isArray(response.data)) { failMethods(); return; }
                 PosnicPro.configPaymentType = response.data.map(function (row) { return { payment_value: row.payment_value, enabled: row.enabled !== false }; });
                 if (window.location.hash !== paymentRoute || PosnicPro.sales.editSaleId !== paymentSale) return;
-                PosnicPro.sales.openTenderModel(true, focusTender);
+                PosnicPro.get('mpesa/settings', function (mpesaResponse) {
+                    if (window.location.hash !== paymentRoute || PosnicPro.sales.editSaleId !== paymentSale) return;
+                    if (!mpesaResponse || mpesaResponse.type !== 'success') {
+                        PosnicPro.sales.configureMpesaPaymentOption(false);
+                        PosnicPro.alert('warning', PosnicPro.i18n.t('lang_mpesa_load_failed', 'Could not load M-Pesa settings. M-Pesa is unavailable for this checkout.'));
+                    } else {
+                        PosnicPro.sales.configureMpesaPaymentOption(mpesaResponse.data && mpesaResponse.data.enabled === true);
+                    }
+                    PosnicPro.sales.openTenderModel(true, focusTender);
+                }, function () {
+                    if (window.location.hash !== paymentRoute || PosnicPro.sales.editSaleId !== paymentSale) return;
+                    PosnicPro.sales.configureMpesaPaymentOption(false);
+                    PosnicPro.alert('warning', PosnicPro.i18n.t('lang_mpesa_load_failed', 'Could not load M-Pesa settings. M-Pesa is unavailable for this checkout.'));
+                    PosnicPro.sales.openTenderModel(true, focusTender);
+                });
             }, failMethods);
             return;
         }
@@ -2493,7 +2508,110 @@ PosnicPro.sales = {
     paymentMethodEnabled: function (name) {
         const key = String(name || '').trim().toLowerCase();
         const rows = (PosnicPro.configPaymentType || []).filter(row => String(row.payment_value || '').trim().toLowerCase() === key);
+        if (key === 'm-pesa') return PosnicPro.sales.mpesaEnabled && rows.some(row => row.enabled !== false);
         return rows.length ? rows.some(row => row.enabled !== false) : key === 'cash';
+    },
+    configureMpesaPaymentOption: function (enabled) {
+        PosnicPro.sales.mpesaEnabled = enabled === true;
+        PosnicPro.configPaymentType = PosnicPro.configPaymentType || [];
+        let row = PosnicPro.configPaymentType.find(function (item) {
+            return String(item.payment_value || '').trim().toLowerCase() === 'm-pesa';
+        });
+        if (!row && PosnicPro.sales.mpesaEnabled) {
+            row = { payment_value: 'M-Pesa', enabled: true };
+            PosnicPro.configPaymentType.push(row);
+        }
+        if (row) row.enabled = PosnicPro.sales.mpesaEnabled;
+    },
+    canUseMpesaForSale: function () {
+        return PosnicPro.sales.mpesaEnabled &&
+            PosnicPro.sales.SaleAction === 'add' &&
+            !PosnicPro.sales.paymentOnlyMode &&
+            PosnicPro.sales.saleProcess !== 'KOT';
+    },
+    normalizeMpesaPhone: function (value) {
+        var raw = String(value || '').trim();
+        if (!raw || !/^\+?[\d\s().-]+$/.test(raw)) return '';
+        var digits = raw.replace(/\D/g, '');
+        if (digits.indexOf('0') === 0 && digits.length === 10) digits = '254' + digits.slice(1);
+        else if (digits.length === 9 && /^[17]/.test(digits)) digits = '254' + digits;
+        return /^254[17]\d{8}$/.test(digits) ? digits : '';
+    },
+    startMpesaCheckout: function (saleId) {
+        if (PosnicPro.sales._mpesaPollTimer) clearTimeout(PosnicPro.sales._mpesaPollTimer);
+        PosnicPro.sales._mpesaRunId = (PosnicPro.sales._mpesaRunId || 0) + 1;
+        var runId = PosnicPro.sales._mpesaRunId;
+        $('#mpesa_checkout_modal').remove();
+        $('body').append(
+            '<div class="modal fade" id="mpesa_checkout_modal" tabindex="-1" role="dialog" aria-labelledby="mpesa_checkout_title" aria-hidden="true" data-backdrop="static" data-keyboard="false">' +
+            '<div class="modal-dialog modal-dialog-centered" role="document"><div class="modal-content">' +
+            '<div class="modal-header"><h5 class="modal-title" id="mpesa_checkout_title">' +
+            PosnicPro.i18n.t('lang_mpesa_settings', 'M-Pesa payment') +
+            '</h5><button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button></div>' +
+            '<div class="modal-body"><p id="mpesa_checkout_status" role="status" aria-live="polite"></p></div>' +
+            '<div class="modal-footer"><button type="button" class="btn btn-secondary" data-dismiss="modal">' +
+            PosnicPro.i18n.t('lang_close_title', 'Close') +
+            '</button></div></div></div></div>'
+        );
+        var $modal = $('#mpesa_checkout_modal');
+        var setStatus = function (message) {
+            if (PosnicPro.sales._mpesaRunId === runId) $('#mpesa_checkout_status').text(message);
+        };
+        var finish = function (state, message) {
+            setStatus(message);
+            if (state === 'settled') {
+                if (!$modal.is(':visible')) PosnicPro.alert('success', message);
+            } else if (state === 'failed' || state === 'review_required' || state === 'unknown') {
+                if (!$modal.is(':visible')) PosnicPro.alert('warning', message);
+            }
+        };
+        var polls = 0;
+        var poll = function (transactionId) {
+            if (PosnicPro.sales._mpesaRunId !== runId) return;
+            if (polls >= 120) {
+                setStatus(PosnicPro.i18n.t('lang_mpesa_checkout_timeout', 'The request is still pending. The sale remains unpaid until Safaricom confirms it.'));
+                return;
+            }
+            polls++;
+            PosnicPro.get({ url: 'mpesa/status/' + encodeURIComponent(transactionId) }, function (response) {
+                if (PosnicPro.sales._mpesaRunId !== runId) return;
+                if (!response || response.type !== 'success' || !response.data) {
+                    setStatus(PosnicPro.i18n.t('lang_mpesa_status_retrying', 'Could not check the M-Pesa status. Retrying…'));
+                } else {
+                    var state = response.data.state;
+                    if (state === 'settled' || state === 'failed' || state === 'unknown' || state === 'review_required') {
+                        finish(state, response.data.message);
+                        return;
+                    }
+                    setStatus(response.data.message || PosnicPro.i18n.t('lang_mpesa_waiting', 'Waiting for M-Pesa payment verification…'));
+                }
+                PosnicPro.sales._mpesaPollTimer = setTimeout(function () { poll(transactionId); }, 4000);
+            }, function () {
+                if (PosnicPro.sales._mpesaRunId !== runId) return;
+                setStatus(PosnicPro.i18n.t('lang_mpesa_status_retrying', 'Could not check the M-Pesa status. Retrying…'));
+                PosnicPro.sales._mpesaPollTimer = setTimeout(function () { poll(transactionId); }, 5000);
+            });
+        };
+
+        setStatus(PosnicPro.i18n.t('lang_mpesa_sending', 'Sending the payment request to Safaricom…'));
+        $modal.modal('show');
+        PosnicPro.post({
+            url: 'mpesa/stkpush/v1/processrequest',
+            data: JSON.stringify({ saleId: saleId })
+        }, function (response) {
+            if (PosnicPro.sales._mpesaRunId !== runId) return;
+            if (!response || response.type !== 'success' || !response.data || !response.data.transactionId) {
+                finish('failed', response && response.message || PosnicPro.i18n.t('lang_mpesa_request_failed', 'Could not start the M-Pesa request. The sale remains unpaid.'));
+                return;
+            }
+            setStatus(response.data.message || PosnicPro.i18n.t('lang_mpesa_waiting', 'Waiting for M-Pesa payment verification…'));
+            poll(response.data.transactionId);
+        }, function (xhr) {
+            if (PosnicPro.sales._mpesaRunId !== runId) return;
+            var response = {};
+            try { response = JSON.parse(xhr.responseText || '{}'); } catch (error) { /* use the safe message below */ }
+            finish('failed', response.message || PosnicPro.i18n.t('lang_mpesa_request_failed', 'Could not start the M-Pesa request. The sale remains unpaid.'));
+        });
     },
     showPaymentMode: function () {
         $("#payment_id").html("");
@@ -2540,6 +2658,7 @@ PosnicPro.sales = {
             $.each(SalePaymentType, function (key, val) {
                 var payment_mode_active = val.payment_value + '_active';
                 if (val.enabled === false) { return; }
+                if (String(val.payment_value || '').trim().toLowerCase() === 'm-pesa' && !PosnicPro.sales.canUseMpesaForSale()) { return; }
                 if (renderedModes[modeKey(val.payment_value)]) { return; }
                 renderedModes[modeKey(val.payment_value)] = true;
                 if (sales_payment_mode !== val.payment_value) {
@@ -2963,7 +3082,7 @@ PosnicPro.sales = {
 
             // Payment method icons
             let icon = '';
-            let currencySymbol = PosnicPro.local.get('currencySign') || '₹';
+            let currencySymbol = PosnicPro.local.get('currencySign') || 'KSh';
             if (title === 'Cash') icon = '<span class="mr-2" style="font-weight: bold;">' + currencySymbol + '</span>';
             else if (title === 'Card') icon = '<i class="feather icon-credit-card mr-2"></i>';
             else if (title === 'Razorpay' || title === 'Qrpay') icon = '<i class="feather icon-smartphone mr-2"></i>';
@@ -2977,7 +3096,7 @@ PosnicPro.sales = {
                 '<input type="radio" class="payment_mode d-none" name="payment_mode" id="' + id + '" value="' + id + '">' +
                 icon + title +
                 '</button>' +
-                '<input type="number" class="form-control payment-amount-input mt-2" id="' + inputId + '" placeholder="₹ 0.00" value="' + (storedValue || '') + '" ' + disabledAttr + ' style="font-size: 18px; font-weight: 600; text-align: right; border: 1px solid #dee2e6; border-radius: 6px; padding: 12px;">' +
+                '<input type="number" class="form-control payment-amount-input mt-2" id="' + inputId + '" placeholder="' + currencySymbol + ' 0.00" value="' + (storedValue || '') + '" ' + disabledAttr + ' style="font-size: 18px; font-weight: 600; text-align: right; border: 1px solid #dee2e6; border-radius: 6px; padding: 12px;">' +
                 '</div>' +
                 '</div>'
             );
@@ -3017,7 +3136,10 @@ PosnicPro.sales = {
         let SalePaymentType = PosnicPro.configPaymentType;
         if (SalePaymentType && SalePaymentType.length !== 0) {
             $.each(SalePaymentType, function (key, val) {
-                if (val.enabled !== false) addPaymentBlock(val.payment_value, val.payment_value, normalizeKey(activePaymentMethod) === normalizeKey(val.payment_value));
+                if (val.enabled !== false &&
+                    (normalizeKey(val.payment_value) !== 'mpesa' || PosnicPro.sales.canUseMpesaForSale())) {
+                    addPaymentBlock(val.payment_value, val.payment_value, normalizeKey(activePaymentMethod) === normalizeKey(val.payment_value));
+                }
             });
         }
 
@@ -3026,6 +3148,15 @@ PosnicPro.sales = {
             // ✅ Don't process if already active (prevents clearing on initial click)
             if ($(this).hasClass('active')) {
                 return;
+            }
+
+            const selectedId = String($(this).find('.payment_mode').attr('id') || '').replace(/[^a-z]/gi, '').toLowerCase();
+            if (selectedId === 'mpesa') {
+                $('#unpaid_payment_toggle').prop('checked', false).trigger('change');
+                $('.payment-amount-input').not($(this).closest('.payment-method-card').find('.payment-amount-input'))
+                    .data('programmatic-change', true).val('0.00');
+            } else {
+                $('#mpesa_input').data('programmatic-change', true).val('0.00');
             }
             
             // Use Pay amount field as the target amount for multipayment
@@ -3445,7 +3576,8 @@ PosnicPro.sales = {
         // Always validate multipayment total against Pay amount
         // Check if multipayment total exceeds Pay amount (with 0.01 tolerance)
         if (sum > payAmountRounded + 0.01) {
-            PosnicPro.alert('error', 'Total payment (₹' + sum.toFixed(2) + ') cannot exceed Pay amount (₹' + payAmountRounded.toFixed(2) + ')');
+            var currencySign = PosnicPro.local.get('currencySign') || 'KSh';
+            PosnicPro.alert('error', 'Total payment (' + currencySign + sum.toFixed(2) + ') cannot exceed Pay amount (' + currencySign + payAmountRounded.toFixed(2) + ')');
             $('#save_btn').prop('disabled', true);
             return;
         }
@@ -4285,6 +4417,9 @@ PosnicPro.sales.addSale = {
         if (!PosnicPro.sales.paymentOnlyMode && PosnicPro.sales.SaleAction !== 'return' && $('#Partial_amount').val() === '') {
             if ($('#Partial_amount').val() === '') {
                 $("#Partial_amount").focus();
+                PosnicPro.sales.submissionInProgress = false;
+                $("#save_btn").prop('disabled', false);
+                $("#save_submit").removeClass('disabled');
                 PosnicPro.alert('error', PosnicPro.i18n.t('lang_enter_a_partial_amount', 'Enter a partial amount.'));
                 return false;
             }
@@ -4293,6 +4428,45 @@ PosnicPro.sales.addSale = {
         var partial_check = (partial_check_value === 'true' || partial_check_value === 'Partial') ? 'true' : 'false';
         var partial = $('#Partial_amount').val();
         let payments = PosnicPro.sales.getPaymentObject();
+        var selectedPaymentMode = $('.payment_mode:checked').val() || '';
+        var isMpesaCheckout = String(selectedPaymentMode).replace(/[^a-z]/gi, '').toLowerCase() === 'mpesa' ||
+            Object.keys(payments).some(function (mode) {
+                return String(mode).replace(/[^a-z]/gi, '').toLowerCase() === 'mpesa';
+            });
+        var mpesaPayment = Object.keys(payments).filter(function (mode) {
+            return String(mode).replace(/[^a-z]/gi, '').toLowerCase() === 'mpesa';
+        });
+        var rejectMpesaCheckout = function (message) {
+            PosnicPro.sales.submissionInProgress = false;
+            $("#save_btn").prop('disabled', false);
+            $("#save_submit").removeClass('disabled');
+            PosnicPro.alert('error', message);
+            return false;
+        };
+        if (isMpesaCheckout) {
+            var mpesaAmount = Number(payments[mpesaPayment[0]]);
+            var payable = Number(PosnicPro.sales.payableCap());
+            var mpesaPhone = PosnicPro.sales.normalizeMpesaPhone($('#sales_new_customer_phone').val());
+            if (!PosnicPro.sales.canUseMpesaForSale()) {
+                return rejectMpesaCheckout(PosnicPro.i18n.t('lang_mpesa_checkout_new_sale_only', 'M-Pesa can only be used for a new sale.'));
+            }
+            if (Object.keys(payments).length !== 1 || mpesaPayment.length !== 1 ||
+                !Number.isSafeInteger(mpesaAmount) || mpesaAmount <= 0 ||
+                !Number.isFinite(payable) || Math.round(payable * 100) !== Math.round(mpesaAmount * 100)) {
+                return rejectMpesaCheckout(PosnicPro.i18n.t('lang_mpesa_full_payment_only', 'M-Pesa requires one full, whole-number payment. Do not split the payment.'));
+            }
+            if (partial_check === 'true' || $('#wallet_balance').is(':checked')) {
+                return rejectMpesaCheckout(PosnicPro.i18n.t('lang_mpesa_no_partial_wallet', 'M-Pesa cannot be combined with a partial payment or wallet balance.'));
+            }
+            if (!mpesaPhone) {
+                var invalidPhoneMessage = PosnicPro.i18n.t('lang_mpesa_phone_invalid', 'Enter a valid Kenyan phone number starting with 07, 01 or 254.');
+                $('#sales_new_customer_phone').focus();
+                return rejectMpesaCheckout(invalidPhoneMessage);
+            }
+            $('#sales_new_customer_phone').val(mpesaPhone);
+            $('#unpaid_payment_toggle').prop('checked', false);
+            partial_check = 'false';
+        }
         
         // Final validation: Check if multipayment total exceeds Pay amount
         if (PosnicPro.local.get('enable_multi_payment') === 'enable') {
@@ -4307,7 +4481,8 @@ PosnicPro.sales.addSale = {
                 PosnicPro.sales.submissionInProgress = false;
                 $("#save_btn").prop('disabled', false);
                 $("#save_submit").removeClass('disabled');
-                PosnicPro.alert('error', 'Total payment (₹' + multipaymentTotal.toFixed(2) + ') cannot exceed Pay amount (₹' + payAmount.toFixed(2) + ')');
+                var currencySign = PosnicPro.local.get('currencySign') || 'KSh';
+                PosnicPro.alert('error', 'Total payment (' + currencySign + multipaymentTotal.toFixed(2) + ') cannot exceed Pay amount (' + currencySign + payAmount.toFixed(2) + ')');
                 return false;
             }
         }
@@ -4490,13 +4665,13 @@ PosnicPro.sales.addSale = {
                     payment_description: $('#payment_description').val(),
                     sales_description: $('#sales_description').val(),
                     discount_description: $('#discount_description').val(),
-                    unpaid: $('#unpaid_payment_toggle').is(':checked') ? 'false' : 'true',
+                    unpaid: isMpesaCheckout ? 'true' : ($('#unpaid_payment_toggle').is(':checked') ? 'false' : 'true'),
                     sales_id: '',
                     register_id: register_id,
                     partial_balance: partial,
                     customer_current_balance: ($('#customer_current_balance').val() > 0) ? $('#customer_current_balance').val() : 0,
                     partial_check: partial_check,
-                    wallet_check: ($('#wallet_balance').is(":checked")) ? 'true' : 'false',
+                    wallet_check: !isMpesaCheckout && $('#wallet_balance').is(":checked") ? 'true' : 'false',
                     extra_discount: parseFloat($('#extraDisc').text()),
                     extra_discount_type: !$('#percentIcon').hasClass('d-none') ? "percent" : "price",
                     tip_amount: parseFloat($('#sale_tip_input').val()) || 0,
@@ -4538,6 +4713,10 @@ PosnicPro.sales.addSale = {
                 // ✅ Clear submission flag
     PosnicPro.sales.submissionInProgress = false;
                 if (response.type === 'success') {
+                    if (isMpesaCheckout) {
+                        var mpesaSaleId = response.data && (response.data._id || response.data.id || response.data.sales_id);
+                        if (mpesaSaleId) PosnicPro.sales.startMpesaCheckout(mpesaSaleId);
+                    }
                     try {
                         PosnicPro.sales.submissionJournal().confirm(savedSubmission, response);
                         if (PosnicPro.orderRecovery) PosnicPro.orderRecovery.refresh();
@@ -4624,7 +4803,12 @@ PosnicPro.sales.addSale = {
                     PosnicPro.stocklogs.viewLowStockDashboard();
                     PosnicPro.sales.recentMenu.recentSalesTabDetails();
                     $('#customer_current_balance').val(response.data.customer_balance);
-                    PosnicPro.alert(response.type, response.message);
+                    PosnicPro.alert(
+                        isMpesaCheckout ? 'warning' : response.type,
+                        isMpesaCheckout
+                            ? PosnicPro.i18n.t('lang_mpesa_enabled_pending', 'Sale saved as unpaid. Waiting for M-Pesa payment verification.')
+                            : response.message
+                    );
                     if (PosnicPro.sales.saleProcess === 'KOT' &&
                         !(PosnicPro.kotorder && PosnicPro.kotorder.editSaleId)) {
                         // Refresh KOT data to show updated table list
@@ -6909,7 +7093,7 @@ PosnicPro.sales.lineEdit = {
                 + '</div></div></div></div>');
             $(document).on('click', '#le_disc_mode', function () {
                 var pct = $(this).data('pct') !== true;
-                $(this).data('pct', pct).text(pct ? '%' : (PosnicPro.local.get('currencySign') || '₹'));
+                $(this).data('pct', pct).text(pct ? '%' : (PosnicPro.local.get('currencySign') || 'KSh'));
             });
             $(document).on('click', '#le_save_sale', function () { PosnicPro.sales.lineEdit._save(false); });
             $(document).on('click', '#le_save_both', function () { PosnicPro.sales.lineEdit._save(true); });
@@ -6929,7 +7113,7 @@ PosnicPro.sales.lineEdit = {
         $('#le_qty').val(parseFloat($('#touchsale_item_qty' + id).val()) || 1);
         var isPct = $('#discountSign' + id).text() === '%';
         $('#le_disc').val(parseFloat($('#addSalesLineItemDiscount_' + id).text()) || 0);
-        $('#le_disc_mode').data('pct', isPct).text(isPct ? '%' : (PosnicPro.local.get('currencySign') || '₹'));
+        $('#le_disc_mode').data('pct', isPct).text(isPct ? '%' : (PosnicPro.local.get('currencySign') || 'KSh'));
         var curTax = parseFloat($('#addSalesLineItemTax_' + id).text()) || 0;
         $('#le_tax').val(curTax);
         // owner rule: the tax field lives under the tax toggle - hidden when
@@ -12639,6 +12823,9 @@ $(document).on('change', '.payment_mode', function () {
     var value = this.id;
     $('.payment_mode').val(value);
     $('#tendered_payment_method').html(value);
+    if (String(value).replace(/[^a-z]/gi, '').toLowerCase() === 'mpesa') {
+        $('#unpaid_payment_toggle').prop('checked', false).trigger('change');
+    }
     if (value === 'Qrpay') {
         PosnicPro.sales.qr.generate();
     }
@@ -13306,6 +13493,11 @@ $('#rupeeIcon').on('click', function () {
 });
 // Toggle unpaid mode â€“ lock/unlock payment controls
 $(document).on('change', '#unpaid_payment_toggle', function () {
+    var activeMode = $('.payment-method-card.payment-active .payment_mode').attr('id') ||
+        $('.payment_mode:checked').val() || '';
+    if (this.checked && String(activeMode).replace(/[^a-z]/gi, '').toLowerCase() === 'mpesa') {
+        this.checked = false;
+    }
     const isPaid = this.checked;
     const lock = !isPaid;
 

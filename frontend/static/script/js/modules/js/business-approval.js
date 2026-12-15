@@ -99,7 +99,7 @@
         var checkout = record && record.checkout;
         var saved = checkout && (checkout.state === 'saved' || checkout.state === 'applied');
         var title = PosnicPro.i18n.t('lang_business_ask_owner', 'Ask an owner');
-        var message = PosnicPro.i18n.t('lang_business_request_explanation', 'Send this bill and a short reason to an owner in Posnic Business. Approval applies only to this exact bill.');
+        var message = PosnicPro.i18n.t('lang_business_request_explanation', 'Send this bill and a short reason to an owner in Cloudstack Business. Approval applies only to this exact bill.');
         if (flow.reference) {
             title = PosnicPro.i18n.t('lang_business_waiting_owner', 'Waiting for an owner');
             message = PosnicPro.i18n.t('lang_business_keep_pending', 'Keep the bill pending. You can save it after an owner approves.');
@@ -277,7 +277,7 @@
         var reason = element('textarea'); reason.id = 'business-approval-reason'; reason.maxLength = 500; reason.rows = 3; reason.value = String(data.discount_description || '').slice(0, 500);
         var details = element('div', '', 'business-approval-details'), error = element('p', '', 'business-approval-error'); error.setAttribute('role', 'alert');
         var actions = element('div', '', 'business-approval-actions');
-        dialog.append(closeButton, element('p', 'POSNIC BUSINESS', 'business-approval-eyebrow'), title, message, details, reasonLabel, reason, error, actions);
+        dialog.append(closeButton, element('p', 'Cloudstack BUSINESS', 'business-approval-eyebrow'), title, message, details, reasonLabel, reason, error, actions);
         var key = storageKey(capabilities);
         var flow = active = { dialog: dialog, title: title, message: message, closeButton: closeButton, reason: reason, reasonLabel: reasonLabel, details: details, error: error, actions: actions,
             key: key, scope: capabilities, reference: stored(key), payload: data, params: params, proceed: proceed, local: local, busy: false, focus: document.activeElement };

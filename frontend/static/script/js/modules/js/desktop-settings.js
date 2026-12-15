@@ -6,7 +6,7 @@
     var revision = {}, states = {}, kitchenRunning = false;
     var sections = {
         hardware: ['Devices & Printing', 'Printer connections and accessories on this computer.'],
-        app: ['App Settings', 'Choose how Posnic starts on this computer.'],
+        app: ['App Settings', 'Choose how Cloudstack starts on this computer.'],
         updates: ['Software Updates', 'Update preferences for this installation.'],
         backups: ['Backup & Recovery', 'Protect the local shop database with scheduled backups.'],
         cloudsync: ['Cloud Sync', 'Connection and synchronization for this computer.'],
@@ -34,17 +34,17 @@
         case "scanner": return PosnicPro.i18n.t('lang_desktop_scanner', 'Barcode scanner');
         case "mobile": return PosnicPro.i18n.t('lang_desktop_mobile', 'Mobile devices');
         case "startup": return PosnicPro.i18n.t('lang_desktop_startup', 'Startup');
-        case "start_login": return PosnicPro.i18n.t('lang_desktop_start_login', 'Start Posnic when I sign in to this computer');
+        case "start_login": return PosnicPro.i18n.t('lang_desktop_start_login', 'Start Cloudstack when I sign in to this computer');
         case "start_background": return PosnicPro.i18n.t('lang_desktop_start_background', 'Starts in the background, ready to open from the system tray.');
         case "os_startup": return PosnicPro.i18n.t('lang_desktop_os_startup', 'Manage startup applications in your operating system settings.');
         case "background": return PosnicPro.i18n.t('lang_desktop_background', 'Working in the background');
-        case "background_help": return PosnicPro.i18n.t('lang_desktop_background_help', 'Closing the main window keeps Posnic running in the system tray. Kitchen printing and synchronization continue. Use Quit Posnic to stop the app.');
+        case "background_help": return PosnicPro.i18n.t('lang_desktop_background_help', 'Closing the main window keeps Cloudstack running in the system tray. Kitchen printing and synchronization continue. Use Quit Cloudstack to stop the app.');
         case "update_preferences": return PosnicPro.i18n.t('lang_desktop_update_preferences', 'Update preferences');
         case "auto_check": return PosnicPro.i18n.t('lang_desktop_auto_check', 'Check for updates automatically');
         case "check_frequency": return PosnicPro.i18n.t('lang_desktop_check_frequency', 'How often');
         case "daily": return PosnicPro.i18n.t('lang_daily', 'Daily');
         case "weekly": return PosnicPro.i18n.t('lang_weekly', 'Weekly');
-        case "install_quit": return PosnicPro.i18n.t('lang_desktop_install_quit', 'Install updates when I close Posnic');
+        case "install_quit": return PosnicPro.i18n.t('lang_desktop_install_quit', 'Install updates when I close Cloudstack');
         case "update_channel": return PosnicPro.i18n.t('lang_desktop_update_channel', 'Release channel');
         case "stable": return PosnicPro.i18n.t('lang_desktop_stable', 'Stable releases');
         case "beta": return PosnicPro.i18n.t('lang_desktop_beta', 'Test builds');
@@ -91,7 +91,7 @@
         case "edition": return PosnicPro.i18n.t('lang_desktop_edition', 'Installation');
         case "view_logs": return PosnicPro.i18n.t('lang_desktop_view_logs', 'View application logs');
         case "hardware_diagnostics": return PosnicPro.i18n.t('lang_hardware_manager', 'Hardware Manager');
-        case "about": return PosnicPro.i18n.t('lang_about_posnic', 'About Posnic');
+        case "about": return PosnicPro.i18n.t('lang_about_posnic', 'About Cloudstack');
         case "kitchen_running": return PosnicPro.i18n.t('lang_desktop_kitchen_running', 'Running - tickets print as orders arrive');
         case "kitchen_paused": return PosnicPro.i18n.t('lang_desktop_kitchen_paused', 'Paused - automatic kitchen printing is stopped');
         case "branch": return PosnicPro.i18n.t('lang_branch_title', 'Branch');
@@ -105,7 +105,7 @@
         case "kitchen_devices": return PosnicPro.i18n.t('lang_desktop_kitchen_devices', 'Kitchen devices');
         case "kitchen_screen": return PosnicPro.i18n.t('lang_desktop_kitchen_screen', 'Kitchen screen');
         case "kitchen_sound": return PosnicPro.i18n.t('lang_desktop_kitchen_sound', 'Kitchen sound');
-        case "desktop_only": return PosnicPro.i18n.t('lang_desktop_desktop_only', 'Open Posnic on this computer to manage connected devices and desktop settings.');
+        case "desktop_only": return PosnicPro.i18n.t('lang_desktop_desktop_only', 'Open Cloudstack on this computer to manage connected devices and desktop settings.');
         case "permission": return PosnicPro.i18n.t('lang_desktop_permission', 'An administrator must open these settings.');
         case "loading": return PosnicPro.i18n.t('lang_desktop_loading', 'Loading settings…');
         case "this_computer": return PosnicPro.i18n.t('lang_desktop_this_computer', 'This computer');
@@ -122,7 +122,7 @@
         case "hardware": return PosnicPro.i18n.t('lang_desktop_devices', 'Devices & Printing');
         case "hardware_help": return PosnicPro.i18n.t('lang_desktop_devices_help', 'Printer connections and accessories on this computer.');
         case "app": return PosnicPro.i18n.t('lang_desktop_app', 'App Settings');
-        case "app_help": return PosnicPro.i18n.t('lang_desktop_app_help', 'Choose how Posnic starts on this computer.');
+        case "app_help": return PosnicPro.i18n.t('lang_desktop_app_help', 'Choose how Cloudstack starts on this computer.');
         case "updates": return PosnicPro.i18n.t('lang_desktop_updates', 'Software Updates');
         case "updates_help": return PosnicPro.i18n.t('lang_desktop_updates_help', 'Update preferences for this installation.');
         case "backups": return PosnicPro.i18n.t('lang_desktop_backups', 'Backup & Recovery');
@@ -168,11 +168,11 @@
         }
         if (key === 'app') {
             data = api.desktop.getBehaviour ? await api.desktop.getBehaviour() : { supported: false }; states[key] = data;
-            return card(t('startup', 'Startup'), (data.supported ? check('openAtLogin', t('start_login', 'Start Posnic when I sign in to this computer'), data.openAtLogin, t('start_background', 'Starts in the background, ready to open from the system tray.')) + button('save-app', t('save', 'Save settings'), true) : '<p>' + esc(t('os_startup', 'Manage startup applications in your operating system settings.')) + '</p>')) + card(t('background', 'Working in the background'), '<p>' + esc(t('background_help', 'Closing the main window keeps Posnic running in the system tray. Kitchen printing and synchronization continue. Use Quit Posnic to stop the app.')) + '</p>');
+            return card(t('startup', 'Startup'), (data.supported ? check('openAtLogin', t('start_login', 'Start Cloudstack when I sign in to this computer'), data.openAtLogin, t('start_background', 'Starts in the background, ready to open from the system tray.')) + button('save-app', t('save', 'Save settings'), true) : '<p>' + esc(t('os_startup', 'Manage startup applications in your operating system settings.')) + '</p>')) + card(t('background', 'Working in the background'), '<p>' + esc(t('background_help', 'Closing the main window keeps Cloudstack running in the system tray. Kitchen printing and synchronization continue. Use Quit Cloudstack to stop the app.')) + '</p>');
         }
         if (key === 'updates') {
             var result = success(await window.electron.update.getConfig()); data = result.config || {}; states[key] = data;
-            return card(t('update_preferences', 'Update preferences'), check('autoCheck', t('auto_check', 'Check for updates automatically'), data.autoCheck !== false) + field('checkFrequency', t('check_frequency', 'How often'), select('checkFrequency', { daily: t('daily', 'Every day'), weekly: t('weekly', 'Every week') }, data.checkFrequency || 'daily')) + check('installOnQuit', t('install_quit', 'Install updates when I close Posnic'), data.installOnQuit !== false) + field('updateChannel', t('update_channel', 'Release channel'), select('updateChannel', { stable: t('stable', 'Stable releases'), beta: t('beta', 'Test builds') }, data.channel || 'stable'), t('channel_help', 'Use stable releases on a working till. Switching back does not undo a test build already installed; it waits for a newer stable release.')) + button('save-updates', t('save', 'Save settings'), true)) + card(t('update_recovery', 'Updates & recovery'), '<p>' + esc(t('update_recovery_help', 'Check, download or revert an update in the independent update window. You can open it from the desktop menu even when this screen is unavailable.')) + '</p>' + open('update', t('open_updates', 'Open Updates & Recovery')));
+            return card(t('update_preferences', 'Update preferences'), check('autoCheck', t('auto_check', 'Check for updates automatically'), data.autoCheck !== false) + field('checkFrequency', t('check_frequency', 'How often'), select('checkFrequency', { daily: t('daily', 'Every day'), weekly: t('weekly', 'Every week') }, data.checkFrequency || 'daily')) + check('installOnQuit', t('install_quit', 'Install updates when I close Cloudstack'), data.installOnQuit !== false) + field('updateChannel', t('update_channel', 'Release channel'), select('updateChannel', { stable: t('stable', 'Stable releases'), beta: t('beta', 'Test builds') }, data.channel || 'stable'), t('channel_help', 'Use stable releases on a working till. Switching back does not undo a test build already installed; it waits for a newer stable release.')) + button('save-updates', t('save', 'Save settings'), true)) + card(t('update_recovery', 'Updates & recovery'), '<p>' + esc(t('update_recovery_help', 'Check, download or revert an update in the independent update window. You can open it from the desktop menu even when this screen is unavailable.')) + '</p>' + open('update', t('open_updates', 'Open Updates & Recovery')));
         }
         if (key === 'backups') {
             var capabilities = await api.desktop.capabilities();
@@ -186,7 +186,7 @@
         }
         if (key === 'systemstatus') {
             data = await api.desktop.capabilities();
-            return card(t('installation', 'This installation'), rows([[t('version', 'Installed version'), data.version], [t('platform', 'Operating system'), { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }[api.platform] || api.platform], [t('edition', 'Installation'), data.cloudConnected ? PosnicPro.i18n.t('lang_cloud', 'Cloud') : PosnicPro.i18n.t('lang_community', 'Community')]]) + '<div class="desktop-actions">' + open('log', t('view_logs', 'View application logs')) + open('hardware', t('hardware_diagnostics', 'Hardware diagnostics')) + open('about', t('about', 'About Posnic')) + '</div>');
+            return card(t('installation', 'This installation'), rows([[t('version', 'Installed version'), data.version], [t('platform', 'Operating system'), { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }[api.platform] || api.platform], [t('edition', 'Installation'), data.cloudConnected ? PosnicPro.i18n.t('lang_cloud', 'Cloud') : PosnicPro.i18n.t('lang_community', 'Community')]]) + '<div class="desktop-actions">' + open('log', t('view_logs', 'View application logs')) + open('hardware', t('hardware_diagnostics', 'Hardware diagnostics')) + open('about', t('about', 'About Cloudstack')) + '</div>');
         }
         if (key === 'kitchen') {
             var loadedKitchen = await Promise.all([api.kot.getConfig(), api.kot.getStatus(), api.printer.list()]);
@@ -209,7 +209,7 @@
     async function load(key) {
         if (!sections[key] || !host(key).length) return;
         var stamp = revision[key] = (revision[key] || 0) + 1;
-        if (!api || !api.desktop) { host(key).html('<p class="text-muted">' + esc(t('desktop_only', 'Open Posnic on this computer to manage connected devices and desktop settings.')) + '</p>'); return; }
+        if (!api || !api.desktop) { host(key).html('<p class="text-muted">' + esc(t('desktop_only', 'Open Cloudstack on this computer to manage connected devices and desktop settings.')) + '</p>'); return; }
         if (!allowed()) { host(key).html('<p>' + esc(t('permission', 'An administrator must open these settings.')) + '</p>'); return; }
         host(key).html('<p role="status">' + esc(t('loading', 'Loading settings…')) + '</p>');
         try {

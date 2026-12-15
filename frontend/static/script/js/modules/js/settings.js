@@ -4235,7 +4235,7 @@ $(function () {
         if (window.electronAPI && window.electronAPI.desktop) {
             window.electronAPI.desktop.open('hardware');
         } else {
-            PosnicPro.alert('warning', PosnicPro.i18n.t('lang_hardware_manager_is_part_of_the_desktop_ap', 'Hardware Manager is part of the desktop app. Open Posnic on the till to set the printer.'));
+            PosnicPro.alert('warning', PosnicPro.i18n.t('lang_hardware_manager_is_part_of_the_desktop_ap', 'Hardware Manager is part of the desktop app. Open Cloudstack on the till to set the printer.'));
         }
     });
 
@@ -6059,7 +6059,7 @@ PosnicPro.features = {
         ['module_messaging_enable', 'Messaging', 'Receipts and notices by WhatsApp or SMS.'],
         ['module_online_ordering_enable', 'Online ordering', 'A QR code or a link customers open on their phone.'],
         ['module_kiosk_enable', 'Kiosk machine', 'A self-service terminal standing in your shop.'],
-        ['module_ai_assist_enable', 'AI Assist', 'Get help using Posnic and draft item descriptions with a connected model. On Cloud, check sales, add items and update prices from a spreadsheet.'],
+        ['module_ai_assist_enable', 'AI Assist', 'Get help using Cloudstack and draft item descriptions with a connected model. On Cloud, check sales, add items and update prices from a spreadsheet.'],
         ['module_captain_enable', 'Captain app', 'Staff taking orders at the table on a phone.'],
         ['module_delivery_partners_enable', 'Delivery partners', 'Swiggy, Zomato and the rest, with what each keeps.'],
         ['module_webshop_enable', 'Webshop', 'An online shop of your own sending orders here.'],
@@ -8469,6 +8469,98 @@ $(document).on('click', '#analytics_save', function () {
     });
 });
 
+function renderMpesaSettings(data) {
+    var config = data || {};
+    $('#mpesa_enabled').prop('checked', config.enabled === true);
+    $('#mpesa_environment').val(config.environment || 'sandbox');
+    $('#mpesa_shortcode_type').val(config.shortcodeType || 'paybill');
+    $('#mpesa_business_shortcode').val(config.businessShortcode || '');
+    $('#mpesa_callback_url').val(config.callbackUrl || '');
+    $('#mpesa_consumer_key,#mpesa_consumer_secret,#mpesa_passkey').val('');
+    $('#mpesa_consumer_key_status').text(config.consumerKeyConfigured
+        ? PosnicPro.i18n.t('lang_mpesa_secret_saved', 'Saved securely. Leave blank to keep it.')
+        : PosnicPro.i18n.t('lang_mpesa_secret_not_saved', 'Not configured.'));
+    $('#mpesa_consumer_secret_status').text(config.consumerSecretConfigured
+        ? PosnicPro.i18n.t('lang_mpesa_secret_saved', 'Saved securely. Leave blank to keep it.')
+        : PosnicPro.i18n.t('lang_mpesa_secret_not_saved', 'Not configured.'));
+    $('#mpesa_passkey_status').text(config.passkeyConfigured
+        ? PosnicPro.i18n.t('lang_mpesa_secret_saved', 'Saved securely. Leave blank to keep it.')
+        : PosnicPro.i18n.t('lang_mpesa_secret_not_saved', 'Not configured.'));
+    $('#mpesa_saved_note').hide();
+    $('#mpesa_test_note').hide();
+}
+
+$(document).on('shown.bs.tab', 'a[href="#int-sub-mpesa"]', function () {
+    if ($('#int-sub-mpesa').data('dirty')) return;
+    PosnicPro.get({ url: 'mpesa/settings' }, function (response) {
+        if (response.type !== 'success') {
+            PosnicPro.alert('error', response.message || PosnicPro.i18n.t('lang_mpesa_load_failed', 'Could not load M-Pesa settings.'));
+            return;
+        }
+        renderMpesaSettings(response.data);
+    }, function () {
+        PosnicPro.alert('error', PosnicPro.i18n.t('lang_mpesa_load_failed', 'Could not load M-Pesa settings.'));
+    });
+});
+
+$(document).on('input change', '#int-sub-mpesa input, #int-sub-mpesa select', function () {
+    $('#int-sub-mpesa').data('dirty', true);
+});
+
+$(document).on('click', '#mpesa_save', function () {
+    var payload = {
+        enabled: $('#mpesa_enabled').is(':checked'),
+        environment: $('#mpesa_environment').val(),
+        shortcodeType: $('#mpesa_shortcode_type').val(),
+        businessShortcode: String($('#mpesa_business_shortcode').val() || '').trim(),
+        consumerKey: String($('#mpesa_consumer_key').val() || '').trim(),
+        consumerSecret: String($('#mpesa_consumer_secret').val() || '').trim(),
+        passkey: String($('#mpesa_passkey').val() || '').trim(),
+        callbackUrl: String($('#mpesa_callback_url').val() || '').trim()
+    };
+    var $button = $('#mpesa_save').prop('disabled', true);
+    PosnicPro.put({
+        url: 'mpesa/settings',
+        data: JSON.stringify(payload)
+    }, function (response) {
+        $button.prop('disabled', false);
+        if (response.type !== 'success') {
+            PosnicPro.alert('error', response.message || PosnicPro.i18n.t('lang_mpesa_save_failed', 'Could not save M-Pesa settings.'));
+            return;
+        }
+        renderMpesaSettings(response.data);
+        $('#int-sub-mpesa').data('dirty', false);
+        $('#mpesa_saved_note').show();
+    }, function (xhr) {
+        $button.prop('disabled', false);
+        var response = {};
+        try { response = JSON.parse(xhr.responseText || '{}'); } catch (error) { /* use the safe message below */ }
+        PosnicPro.alert('error', response.message || PosnicPro.i18n.t('lang_mpesa_save_failed', 'Could not save M-Pesa settings.'));
+    });
+});
+
+$(document).on('click', '#mpesa_test', function () {
+    var $button = $('#mpesa_test').prop('disabled', true);
+    $('#mpesa_test_note').hide();
+    PosnicPro.post({ url: 'mpesa/test', data: JSON.stringify({}) }, function (response) {
+        $button.prop('disabled', false);
+        if (response.type !== 'success') {
+            PosnicPro.alert('error', response.message || PosnicPro.i18n.t('lang_mpesa_test_failed', 'M-Pesa credential test failed.'));
+            return;
+        }
+        $('#mpesa_test_note')
+            .removeClass('text-danger')
+            .addClass('text-success')
+            .text(PosnicPro.i18n.t('lang_mpesa_test_ok', 'Safaricom credentials are valid.'))
+            .show();
+    }, function (xhr) {
+        $button.prop('disabled', false);
+        var response = {};
+        try { response = JSON.parse(xhr.responseText || '{}'); } catch (error) { /* use the safe message below */ }
+        PosnicPro.alert('error', response.message || PosnicPro.i18n.t('lang_mpesa_test_failed', 'M-Pesa credential test failed.'));
+    });
+});
+
 /*
  * The Voice ordering card (Integrations tab).
  *
@@ -10014,7 +10106,7 @@ $(document).on(
  * hidden until the shop has a provider and a key - and there was nowhere to
  * put either, so it could never appear. An engine with no ignition.
  *
- * Posnic charges nothing for AI. The shop brings its own account and pays the
+ * Cloudstack charges nothing for AI. The shop brings its own account and pays the
  * provider directly, which is why this works on every plan including the free
  * and self-hosted one, and why the limit below is a courtesy to the shopkeeper
  * rather than a control on us: it is their money.
@@ -10538,7 +10630,7 @@ function loadAssistShopModels(){
             var row=$('<div class="assist-supplied-model">').appendTo(available);
             $('<span aria-hidden="true" class="feather icon-cpu">').appendTo(row);
             $('<strong>').text(model.label).appendTo(row);
-            $('<small>').text(PosnicPro.i18n.t('lang_posnic_cloud', 'Posnic Cloud')).appendTo(row);
+            $('<small>').text(PosnicPro.i18n.t('lang_posnic_cloud', 'Cloudstack Cloud')).appendTo(row);
         });
         var sharedDemo=models.publicDemo||location.hostname==='develop.posnic.io';
         $('#assist_shop_save,#assist_shop_signin').prop('disabled',sharedDemo);
@@ -10675,7 +10767,7 @@ async function authorizeAssistOpenRouter(){
     var callback=new URL('static/pages/assist-provider-callback.html',location.href);
     var challenge=base64url(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier))));
     var url=new URL('https://openrouter.ai/auth');
-    url.search=new URLSearchParams({callback_url:callback.href,state:state,code_challenge:challenge,code_challenge_method:'S256',key_label:'Posnic AI Assist'});
+    url.search=new URLSearchParams({callback_url:callback.href,state:state,code_challenge:challenge,code_challenge_method:'S256',key_label:'Cloudstack AI Assist'});
     var channel=new BroadcastChannel('assist-provider-'+state),timer;
     try{
         return await new Promise(function(resolve,reject){

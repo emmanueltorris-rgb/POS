@@ -208,8 +208,8 @@
         format = formatFor(data, format);
         var layout = contract.layoutFor(designs, format);
         var sheet = !!contract.formats[format].height;
-        var currency = (typeof data.currency_type === 'string' ? data.currency_type : '') || PosnicPro.local.get('currencySign') || '';
-        var money = function (v) { return esc(currency) + ' ' + esc(Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })); };
+        var currency = (typeof data.currency_type === 'string' ? data.currency_type : '') || PosnicPro.local.get('currencySign') || 'KSh';
+        var money = function (v) { return esc(currency) + ' ' + esc(Number(v || 0).toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })); };
         var pair = function (name, value, total) { return '<div class="rd-total-row' + (total ? ' rd-grand-total' : '') + '"><span>' + esc(label(name)) + '</span><span>' + value + '</span></div>'; };
         var items = data.items || [];
         // Saved/reprinted receipts can supply canonical lines without legacy items.
@@ -387,7 +387,7 @@
             html += '<section class="rd-block rd-quote" style="display:flex;align-items:center;justify-content:center;gap:2mm;max-width:110mm;margin:2mm auto;' + (format === '58' ? 'flex-direction:column;' : '') + 'text-align:center;font-size:' + quoteFont + 'px;font-family:Nirmala UI,Noto Sans Tamil,sans-serif"><div style="min-width:0;white-space:pre-line;overflow-wrap:anywhere;line-height:1.45">' + esc(data.receipt_quote.text) + '</div>' + (quoteQr ? '<img class="rd-quote-qr" src="' + esc(data.receipt_quote.qr) + '" alt="Scan for Tamil and English meaning" style="display:block;flex-shrink:0;width:' + qrSize + 'mm;height:' + qrSize + 'mm;image-rendering:pixelated">' : '') + '</section>';
         }
         if (designs.customHeading) html = '<div class="rd-custom-heading" style="text-align:center;font-weight:bold;overflow-wrap:anywhere">' + esc(designs.customHeading) + '</div>' + html;
-        if (designs.showBranding !== false) html += '<section class="rd-block rd-branding" style="text-align:center;font-size:10px;white-space:pre-line">' + esc(String(designs.brandingText || '').trim() || 'Made with Posnic · posnic.com') + '</section>';
+        if (designs.showBranding !== false) html += '<section class="rd-block rd-branding" style="text-align:center;font-size:10px;white-space:pre-line">' + esc(String(designs.brandingText || '').trim() || 'Made with Cloudstack') + '</section>';
         if (pendingGoods) html += '<section class="rd-block rd-payment-status">' + esc(label('Payment pending')) + '</section>';
         if (sheet) {
             var notes = '';
@@ -447,7 +447,9 @@
             if (boundary) text += '\n';
         }
         walk(receipt);
-        text = text.replace(/\u00a3/g, 'GBP ').replace(/\u20ac/g, 'EUR ').replace(/₹/g, 'Rs. ').replace(/×/g, 'x').replace(/−/g, '-').replace(/…/g, '...').replace(/\u00a0/g, ' ').replace(/\u00b7/g, '-');
+        var currency = PosnicPro.local.get('currencySign') || 'KSh';
+        var rupeeText = currency === '₹' ? 'Rs. ' : currency + ' ';
+        text = text.replace(/\u00a3/g, 'GBP ').replace(/\u20ac/g, 'EUR ').replace(/\u20b9/g, rupeeText).replace(/×/g, 'x').replace(/−/g, '-').replace(/…/g, '...').replace(/\u00a0/g, ' ').replace(/\u00b7/g, '-');
         if (/[^\x09\x0a\x0d\x20-\x7e]/.test(text)) return null;
         var lines = text.split(/\r?\n/).map(function (line) { return line.replace(/\s+/g, ' ').trim().replace(/ \|$/, ''); }).filter(Boolean);
         return lines.length ? lines : null;

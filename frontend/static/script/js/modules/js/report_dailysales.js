@@ -156,7 +156,7 @@ PosnicPro.quickreport = {
           return;
         }
 
-        var currency = PosnicPro.local.get("currencySign") || "₹";
+        var currency = PosnicPro.local.get("currencySign") || "KSh";
 
         // ---- Branch ----
         var branchData =
@@ -465,7 +465,7 @@ PosnicPro.quickreport = {
 
           // Add rows for each discount type
           if (extraDiscountByType.length > 0) {
-            let currency = PosnicPro.local.get('currencySign') || '₹';
+            let currency = PosnicPro.local.get('currencySign') || 'KSh';
 
             extraDiscountByType.forEach(function(item) {
               let discountType = item.type || 'amount';

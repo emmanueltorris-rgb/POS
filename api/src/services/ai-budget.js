@@ -97,18 +97,16 @@ const AUDIO_TOKENS_PER_SECOND = { in: 10, out: 8 };
 /*
  * THE SHOP'S OWN CURRENCY.
  *
- * Providers bill in dollars and a shopkeeper reads the till in rupees, or
+ * Providers bill in dollars and a shopkeeper reads the till in KES, rupees, or
  * dirhams, or ringgit. The meter and the cap are kept in that currency, in
  * minor units, converted at one rounded rate per currency. Approximate on
  * purpose, and said so on the screen: these are list prices at a rounded
  * rate, driving a meter and a brake, not a charge. Dollars per unit of the
  * shop's currency is the wrong way round to read this table; it is units of
  * the shop's currency per US dollar, September 2026, rounded.
- *
  * A branch stores its currency as the label the signup dropdown showed,
- * "India Rupee / INR or ₹"; utils/currency-label takes the code out of it.
- * A label with no code we know keeps the rupee, which is what every meter
- * before this one assumed, rather than guessing a rate.
+ * such as "Kenya Shilling / KES or KSh"; utils/currency-label takes the code
+ * out of it. A label with no code we know keeps KES as the application default.
  */
 const USD_RATES = {
   INR: 88,
@@ -171,7 +169,7 @@ const USD_RATES = {
   RUB: 85,
   ILS: 3.7,
 };
-const DEFAULT_CURRENCY = { code: 'INR', symbol: '₹', rate: USD_RATES.INR, known: false };
+const DEFAULT_CURRENCY = { code: 'KES', symbol: 'KSh', rate: USD_RATES.KES, known: false };
 
 /* The shop thinks in its own currency and the providers bill in dollars.
    Kept as the one number older callers and tests read; the table above is
@@ -275,7 +273,7 @@ async function currencyOf(context) {
       }
     }
   } catch (error) {
-    console.error('[ai] could not read the shop currency, counting in rupees:', error.message);
+    console.error('[ai] could not read the shop currency, counting in KES:', error.message);
   }
   currencyCache.set(cacheKey, { at: Date.now(), value });
   return value;

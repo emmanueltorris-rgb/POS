@@ -18,9 +18,9 @@
  *    counter clients, where the 10MB bundle otherwise crosses the wire on
  *    every hard load.
  */
-'use strict';
+"use strict";
 
-const CACHE = 'posnic-static-__BUILD_HASH__';
+const CACHE = "posnic-static-__BUILD_HASH__";
 
 /* Warmed at install so the first navigation after an update is already fast;
    everything else under the static prefixes is cached on first use. */
@@ -29,27 +29,35 @@ const CACHE = 'posnic-static-__BUILD_HASH__';
    deploy that changes a bundle. */
 const PRECACHE = __PRECACHE__;
 
-self.addEventListener('install', (event) => {
+self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE)
+    caches
+      .open(CACHE)
       /* addAll rejects wholesale if one file 404s; precache is an optimisation,
          not a contract, so warm what we can and never fail the install. */
       .then((cache) => Promise.allSettled(PRECACHE.map((u) => cache.add(u))))
-      .then(() => self.skipWaiting())
+      .then(() => self.skipWaiting()),
   );
 });
 
-self.addEventListener('activate', (event) => {
+self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)),
+        ),
+      )
       /* Pages are network-only, so every navigation used to wait for this
          worker to boot before the request even left. Preload starts the
          fetch in parallel with SW startup - pure latency, no semantics. */
-      .then(() => (self.registration.navigationPreload
-        ? self.registration.navigationPreload.enable()
-        : undefined))
-      .then(() => self.clients.claim())
+      .then(() =>
+        self.registration.navigationPreload
+          ? self.registration.navigationPreload.enable()
+          : undefined,
+      )
+      .then(() => self.clients.claim()),
   );
 });
 
@@ -57,36 +65,46 @@ self.addEventListener('activate', (event) => {
  * Web Push (roadmap W4): render what the server sent, focus the app on tap.
  * The payload is built server-side only; this handler invents nothing.
  */
-self.addEventListener('push', (event) => {
+self.addEventListener("push", (event) => {
   let data = {};
-  try { data = event.data ? event.data.json() : {}; } catch (e) { /* show the default */ }
-  event.waitUntil(self.registration.showNotification(data.title || 'Posnic', {
-    body: data.body || '',
-    tag: data.tag || 'posnic',
-    /*
-     * Same-tag notifications REPLACE each other, and a replacement is silent:
-     * no sound, no banner, just the text swapping inside a notification
-     * centre nobody is looking at. The owner's "send test works but second
-     * time not working" was exactly this - the second test replaced the
-     * first invisibly. renotify makes every arrival announce itself even
-     * when it lands on an existing tag.
-     */
-    renotify: true,
-    icon: 'static/images/logo/posnic-logo.svg',
-    data: { url: data.url || '/dashboard.html' },
-  }));
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch (e) {
+    /* show the default */
+  }
+  event.waitUntil(
+    self.registration.showNotification(data.title || "Cloudstack", {
+      body: data.body || "",
+      tag: data.tag || "posnic",
+      /*
+       * Same-tag notifications REPLACE each other, and a replacement is silent:
+       * no sound, no banner, just the text swapping inside a notification
+       * centre nobody is looking at. The owner's "send test works but second
+       * time not working" was exactly this - the second test replaced the
+       * first invisibly. renotify makes every arrival announce itself even
+       * when it lands on an existing tag.
+       */
+      renotify: true,
+      icon: "static/images/logo/posnic-logo.svg",
+      data: { url: data.url || "/dashboard.html" },
+    }),
+  );
 });
 
-self.addEventListener('notificationclick', (event) => {
+self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const url = (event.notification.data && event.notification.data.url) || '/dashboard.html';
+  const url =
+    (event.notification.data && event.notification.data.url) ||
+    "/dashboard.html";
   event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((wins) => {
-      for (const win of wins) {
-        if ('focus' in win) return win.focus();
-      }
-      return self.clients.openWindow(url);
-    })
+    self.clients
+      .matchAll({ type: "window", includeUncontrolled: true })
+      .then((wins) => {
+        for (const win of wins) {
+          if ("focus" in win) return win.focus();
+        }
+        return self.clients.openWindow(url);
+      }),
   );
 });
 
@@ -99,7 +117,8 @@ self.addEventListener('notificationclick', (event) => {
  * This is the ONLY API surface the worker touches; business data never
  * enters a cache the server does not control.
  */
-const REFERENCE = /^\/(api\/)?setting\/getJSON(Country|State|Currency|TimeZone|GstState)/;
+const REFERENCE =
+  /^\/(api\/)?setting\/getJSON(Country|State|Currency|TimeZone|GstState)/;
 
 /*
  * The shop's language pack.
@@ -120,48 +139,58 @@ const REFERENCE = /^\/(api\/)?setting\/getJSON(Country|State|Currency|TimeZone|G
  */
 const LANGUAGE_PACK = /\/languages\/(msg-)?[a-z]{2}(-[A-Za-z]{2,4})?\.json$/;
 
-self.addEventListener('fetch', (event) => {
+self.addEventListener("fetch", (event) => {
   const request = event.request;
-  if (request.method !== 'GET') return;
+  if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
   /* Navigations: network (preloaded when available); when the network is
      gone entirely, an honest offline page instead of the browser error. */
-  if (request.mode === 'navigate') {
-    event.respondWith((async () => {
-      try {
-        const preloaded = await event.preloadResponse;
-        if (preloaded) return preloaded;
-        return await fetch(request);
-      } catch (e) {
-        const fallback = await caches.match('static/offline.html');
-        return fallback || Response.error();
-      }
-    })());
+  if (request.mode === "navigate") {
+    event.respondWith(
+      (async () => {
+        try {
+          const preloaded = await event.preloadResponse;
+          if (preloaded) return preloaded;
+          return await fetch(request);
+        } catch (e) {
+          const fallback = await caches.match("static/offline.html");
+          return fallback || Response.error();
+        }
+      })(),
+    );
     return;
   }
 
   if (REFERENCE.test(url.pathname) || LANGUAGE_PACK.test(url.pathname)) {
     event.respondWith(
-      caches.open(CACHE).then((cache) =>
-        cache.match(request).then((hit) => {
-          const refresh = fetch(request).then((response) => {
-            if (response.ok && response.type === 'basic') {
-              cache.put(request, response.clone()).catch(() => { /* full store loses the copy, not the answer */ });
-            }
-            return response;
-          });
-          if (hit) {
-            refresh.catch(() => { /* stale answer already served */ });
-            return hit;
-          }
-          return refresh;
-        })
-      /* A wedged cache store (full disk, private mode, corrupt storage)
+      caches
+        .open(CACHE)
+        .then(
+          (cache) =>
+            cache.match(request).then((hit) => {
+              const refresh = fetch(request).then((response) => {
+                if (response.ok && response.type === "basic") {
+                  cache.put(request, response.clone()).catch(() => {
+                    /* full store loses the copy, not the answer */
+                  });
+                }
+                return response;
+              });
+              if (hit) {
+                refresh.catch(() => {
+                  /* stale answer already served */
+                });
+                return hit;
+              }
+              return refresh;
+            }),
+          /* A wedged cache store (full disk, private mode, corrupt storage)
          must NEVER take the request down with it - the worker steps aside
          and the network answers as if there were no worker at all. */
-      ).catch(() => fetch(request))
+        )
+        .catch(() => fetch(request)),
     );
     return;
   }
@@ -175,21 +204,28 @@ self.addEventListener('fetch', (event) => {
    */
   if (/^\/uploads\//.test(url.pathname)) {
     event.respondWith(
-      caches.open(CACHE).then((cache) =>
-        cache.match(request).then((hit) => {
-          const refresh = fetch(request).then((response) => {
-            if (response.ok && response.type === 'basic') {
-              cache.put(request, response.clone()).catch(() => { /* full store loses the copy, not the answer */ });
+      caches
+        .open(CACHE)
+        .then((cache) =>
+          cache.match(request).then((hit) => {
+            const refresh = fetch(request).then((response) => {
+              if (response.ok && response.type === "basic") {
+                cache.put(request, response.clone()).catch(() => {
+                  /* full store loses the copy, not the answer */
+                });
+              }
+              return response;
+            });
+            if (hit) {
+              refresh.catch(() => {
+                /* stale answer already served */
+              });
+              return hit;
             }
-            return response;
-          });
-          if (hit) {
-            refresh.catch(() => { /* stale answer already served */ });
-            return hit;
-          }
-          return refresh;
-        })
-      ).catch(() => fetch(request))
+            return refresh;
+          }),
+        )
+        .catch(() => fetch(request)),
     );
     return;
   }
@@ -198,41 +234,52 @@ self.addEventListener('fetch', (event) => {
   if (!/^\/(static|style|script|fonts|images)\//.test(url.pathname)) return;
 
   event.respondWith(
-    caches.open(CACHE).then((cache) =>
-      cache.match(request).then((hit) => {
-        if (hit) return hit;
-        return fetch(request).then((response) => {
-          if (response.ok && response.type === 'basic') {
-            cache.put(request, response.clone());
-            return response;
-          }
-          /* Family fallback: a hashed bundle that 404s is a PREVIOUS build's
+    caches
+      .open(CACHE)
+      .then(
+        (cache) =>
+          cache.match(request).then((hit) => {
+            if (hit) return hit;
+            return fetch(request)
+              .then((response) => {
+                if (response.ok && response.type === "basic") {
+                  cache.put(request, response.clone());
+                  return response;
+                }
+                /* Family fallback: a hashed bundle that 404s is a PREVIOUS build's
              name - a page from before a deploy asking for a stylesheet the
              deploy replaced. Serve the CURRENT build's file of the same
              family (dashboard.<any>.css -> the precached dashboard css)
              rather than letting the page lose its design system. */
-          if (!response.ok) {
-            const fb = familyFallback(url.pathname);
-            if (fb) {
-              return cache.match(fb).then((cur) => cur || fetch(fb).catch(() => response) || response)
-                .then((r) => r || response);
-            }
-          }
-          return response;
-        }).catch((err) => {
-          const fb = familyFallback(url.pathname);
-          if (fb) {
-            return cache.match(fb).then((cur) => {
-              if (cur) return cur;
-              throw err;
-            });
-          }
-          throw err;
-        });
-      })
-    /* Same rule as above: a broken cache layer steps aside, it never
+                if (!response.ok) {
+                  const fb = familyFallback(url.pathname);
+                  if (fb) {
+                    return cache
+                      .match(fb)
+                      .then(
+                        (cur) =>
+                          cur || fetch(fb).catch(() => response) || response,
+                      )
+                      .then((r) => r || response);
+                  }
+                }
+                return response;
+              })
+              .catch((err) => {
+                const fb = familyFallback(url.pathname);
+                if (fb) {
+                  return cache.match(fb).then((cur) => {
+                    if (cur) return cur;
+                    throw err;
+                  });
+                }
+                throw err;
+              });
+          }),
+        /* Same rule as above: a broken cache layer steps aside, it never
        becomes the reason the page has no stylesheet. */
-    ).catch(() => fetch(request))
+      )
+      .catch(() => fetch(request)),
   );
 });
 
@@ -243,9 +290,11 @@ self.addEventListener('fetch', (event) => {
  * serve wrong bytes with confidence.
  */
 function familyFallback(pathname) {
-  const m = pathname.match(/^\/((?:script|style)\/[A-Za-z0-9_-]+)\.[0-9a-f]{8}\.(js|css)$/);
+  const m = pathname.match(
+    /^\/((?:script|style)\/[A-Za-z0-9_-]+)\.[0-9a-f]{8}\.(js|css)$/,
+  );
   if (!m) return null;
-  const family = m[1] + '.';
+  const family = m[1] + ".";
   for (const entry of PRECACHE) {
     if (entry.indexOf(family) === 0 && entry !== pathname.slice(1)) {
       return entry;

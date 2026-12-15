@@ -711,10 +711,34 @@ class SettingModel extends BaseModel {
   async editGeneralSetting(data) {
     try {
       const collection = await this.getCollection();
+      const currentBranch =
+        this.branchId && this.licenseId
+          ? await collection.findOne(
+              {
+                _id: this.normalizeId(this.branchId),
+                license: this.normalizeId(this.licenseId),
+              },
+              { projection: { currency: 1, currency_text: 1, currency_type: 1, currency_value: 1 } }
+            )
+          : null;
+      const currentCurrency = currentBranch?.currency_value?.[0] || {};
+      const currencySymbol =
+        data.currencyText?.trim() ||
+        currentCurrency.currency_sign ||
+        currentBranch?.currency_type ||
+        currentBranch?.currency ||
+        'KSh';
+      const currencyCode = data.currencyTextname?.trim() || currentCurrency.currency_text || 'KES';
+      const currencyName =
+        data.currency_setting?.trim() ||
+        currentBranch?.currency_text ||
+        'Kenya Shilling / KES or KSh';
+      const currencyType =
+        data.currency_type?.trim() || currentBranch?.currency_type || currencySymbol;
       const currency_type = [
         {
-          currency_text: data.currencyTextname?.trim() || '',
-          currency_sign: data.currencyText?.trim() || '₹',
+          currency_text: currencyCode,
+          currency_sign: currencySymbol,
         },
       ];
 
@@ -915,9 +939,9 @@ class SettingModel extends BaseModel {
         country: data.setting_country?.trim() || '',
         country_id: data.country_id?.trim() || '',
         state: data.setting_state?.trim() || '',
-        currency: data.currencyText?.trim() || '₹',
-        currency_text: data.currency_setting?.trim() || 'India Rupee / INR or ₹',
-        currency_type: data.currency_type?.trim() || '₹',
+        currency: currencySymbol,
+        currency_text: currencyName,
+        currency_type: currencyType,
         currency_value: currency_type,
         time_zone: cleanTimezone,
         printing_address: data.printing_address?.trim() || '',
@@ -1075,8 +1099,24 @@ class SettingModel extends BaseModel {
 
       const collection = await this.getCollection();
       const text = (value) => (value === undefined || value === null ? '' : String(value).trim());
-      const currencySymbol = text(data.currencyText || data.currency_type) || '₹';
-      const currencyName = text(data.currencyTextname || data.currency_setting) || currencySymbol;
+      const existingBranch = await collection.findOne(
+        {
+          _id: this.normalizeId(this.branchId),
+          license: this.normalizeId(this.licenseId),
+        },
+        { projection: { currency: 1, currency_text: 1, currency_type: 1, currency_value: 1 } }
+      );
+      const currentCurrency = existingBranch?.currency_value?.[0] || {};
+      const currencySymbol =
+        text(data.currencyText || data.currency_type) ||
+        currentCurrency.currency_sign ||
+        existingBranch?.currency_type ||
+        existingBranch?.currency ||
+        'KSh';
+      const currencyName =
+        text(data.currencyTextname || data.currency_setting) ||
+        existingBranch?.currency_text ||
+        currencySymbol;
       const currencyValue = [
         {
           currency_text: currencyName,

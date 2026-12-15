@@ -17,6 +17,7 @@ function fixture(t) {
 }
 test('regional choices supply the selected country, state, city, currency and timezone offline', t => {
   const f = fixture(t);
+  assert.equal(f.doc.getElementById('qCurrency').value, 'KES');
   f.country('India');
   assert.equal(f.doc.getElementById('qCurrency').value, 'INR');
   f.set('qState', 'Goa'); f.set('qCity', 'Panaji'); f.set('qTimezone', 'Asia/Kolkata');

@@ -71,7 +71,7 @@
             if (!contextLoaded || data.website) { pending(false); status(t('lang_feedback_failed', 'Could not send your message.'), false); return; }
             Promise.resolve().then(function () { return sendChat(data); }).then(function (result) {
                 if (!result || !result.reference) throw Error(t('lang_feedback_failed', 'Could not send your message.'));
-                status(t('lang_feedback_received', 'Posnic support received your message. Reference:') + ' ' + result.reference, true);
+                status(t('lang_feedback_received', 'Cloudstack support received your message. Reference:') + ' ' + result.reference, true);
                 field('comment').value = '';
                 field('include_chat').checked = false;
             }).catch(function (error) { status(error.message, false); }).finally(function () { pending(false); });
@@ -83,7 +83,7 @@
                 status(t('lang_feedback_failed', 'Could not send your message. Your comment is kept; please retry.'), false);
                 return;
             }
-            status(t('lang_feedback_received', 'Posnic support received your message. Reference:') + ' ' + response.data.reference, true);
+            status(t('lang_feedback_received', 'Cloudstack support received your message. Reference:') + ' ' + response.data.reference, true);
             field('comment').value = '';
         }, function (xhr) {
             pending(false);

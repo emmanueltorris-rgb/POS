@@ -86,7 +86,11 @@ function generateInvoicePDF(options) {
   const hasDejavu = registerDejaVuSansCondensed(doc);
 
   // Get data
-  const currency = branch?.currency_type || '₹';
+  const currency =
+    branch?.currency_value?.[0]?.currency_sign ||
+    branch?.currency_type ||
+    branch?.currency ||
+    'KSh';
   const storeName = branch?.branch_name || 'Store';
   const storeAddress = branch?.store_address || '';
   const storeEmail = branch?.store_email || '';
@@ -530,7 +534,11 @@ function generateReceivingPDF(options) {
   const hasDejavu = registerDejaVuSansCondensed(doc);
 
   // Get data
-  const currency = branch?.currency_type || '₹';
+  const currency =
+    branch?.currency_value?.[0]?.currency_sign ||
+    branch?.currency_type ||
+    branch?.currency ||
+    'KSh';
   const storeName = branch?.branch_name || 'Store';
   const storeAddress = branch?.store_address || '';
   const storeEmail = branch?.store_email || '';

@@ -11,7 +11,9 @@ module.exports = function branchRegional(data) {
     ? currency.find((item) => item.value === data.currency_text)
     : currency.find((item) => item.text === currencyByCountry[country?.sortname]);
   if (data.currency_text && !selected) throw new Error('Choose a valid currency');
-  const unit = selected || (code === 'IN' ? currency.find((item) => item.text === 'INR') : null);
+  const unit =
+    selected ||
+    currency.find((item) => item.text === (currencyByCountry[country?.sortname] || 'KES'));
   if (!unit) throw new Error('Choose a valid currency');
   const timezone = data.time_zone || (country?.sortname === 'IN' ? 'Asia/Kolkata' : 'UTC');
   try {

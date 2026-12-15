@@ -47,9 +47,10 @@ describe('install localization', () => {
       expect(m.currency).toBe('₹');
     });
 
-    it('keeps the INR fallback for an unknown country', () => {
+    it('uses the KES application fallback for an unknown country', () => {
       const m = service._currencyForCountry('Atlantis');
-      expect(m.currency_value[0].currency_text).toBe('INR');
+      expect(m.currency_value[0].currency_text).toBe('KES');
+      expect(m.currency).toBe('KSh');
     });
 
     it('lets an explicit register_currency win over the country', () => {

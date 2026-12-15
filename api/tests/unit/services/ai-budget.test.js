@@ -130,7 +130,7 @@ describe('a live voice line is priced by the second, in the shop currency', () =
     expect(budget.voiceMinuteMinor('', 88)).toBe(minute);
   });
 
-  test('a currency is a rate per dollar, and the rupee is the fallback it always was', () => {
+  test('a currency is a rate per dollar, with KES as the application fallback', () => {
     expect(budget.USD_RATES.INR).toBe(88);
     expect(budget.USD_RATES.USD).toBe(1);
     expect(budget.USD_TO_INR).toBe(88);
@@ -139,7 +139,7 @@ describe('a live voice line is priced by the second, in the shop currency', () =
     expect(budget.costMinor({ ...call, rate: 1 })).toBe(250);
   });
 
-  test('the currency comes from the branch label, remembered, and a label with no known code keeps the rupee', async () => {
+  test('the currency comes from the branch label, remembered, and a label with no known code keeps KES', async () => {
     const labels = ['United Arab Emirates Dirham / AED or د.إ', 'Galactic Credit / XGC or ¤', ''];
     BaseModel.getDb = jest.fn().mockResolvedValue({
       collection: () => ({ findOne: async () => ({ currency_text: labels.shift() }) }),
@@ -152,20 +152,20 @@ describe('a live voice line is priced by the second, in the shop currency', () =
       known: true,
     });
     expect(await budget.currencyOf({ branchId: 'b' })).toMatchObject({
-      code: 'INR',
-      symbol: '₹',
-      rate: 88,
+      code: 'KES',
+      symbol: 'KSh',
+      rate: 129,
       known: false,
     });
-    expect(await budget.currencyOf({ branchId: 'c' })).toMatchObject({ code: 'INR' });
+    expect(await budget.currencyOf({ branchId: 'c' })).toMatchObject({ code: 'KES' });
     expect(await budget.currencyOf({ branchId: 'a' })).toMatchObject({ code: 'AED' });
     expect(BaseModel.getDb).toHaveBeenCalledTimes(3);
   });
 
-  test('a branch that cannot be read counts in rupees rather than refusing the call', async () => {
+  test('a branch that cannot be read counts in KES rather than refusing the call', async () => {
     BaseModel.getDb = jest.fn().mockRejectedValue(new Error('no database'));
     budget._currencyCache.clear();
-    expect(await budget.currencyOf({ branchId: 'z' })).toMatchObject({ code: 'INR', rate: 88 });
+    expect(await budget.currencyOf({ branchId: 'z' })).toMatchObject({ code: 'KES', rate: 129 });
   });
 
   test('seconds land on the meter as seconds, in the shop currency, and not as a call', async () => {

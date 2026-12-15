@@ -75,6 +75,8 @@
     "ask_posnic_embedding_budget": "Atomic own-key embedding reservations and uncertain-call evidence stay with the installation that used the provider key.",
     "captain_sessions": "Rotating device credentials and revocation belong only to the API that authorized the Captain phone.",
     "captain_pair_codes": "Single-use Captain approvals are issued or delivered explicitly to one server; they must never be replicated as shop data.",
+    "mpesa_configs": "Branch-scoped Daraja credentials are encrypted and belong to the configured payment authority; never replicate payment secrets between tills.",
+    "mpesa_transactions": "STK Push attempts, callback evidence and settlement retries are an authoritative payment command journal; never replay or merge them through generic device sync. Verified sale payment fields travel on the existing sales lane.",
     "handsets": "Handset token grants and revocation belong to the API that authorized the phone; copying them to an independent sale authority would permit cross-server access.",
     "counters": "per-machine sequence numbers; two machines must not share a counter",
     "device_meta": "what this machine knows about itself; meaningless elsewhere",

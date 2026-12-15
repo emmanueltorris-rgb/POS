@@ -1,4 +1,7 @@
 PosnicPro.kot = {
+    currencySign: function () {
+        return PosnicPro.local.get('currencySign') || 'KSh';
+    },
     currentTableNumber: null,
     currentTableId: null,
 
@@ -571,7 +574,7 @@ PosnicPro.kot = {
                     var discountValue = parseFloat(kot.extra_discount);
                     var discountText = discountType === 'percent'
                         ? discountValue + '%'
-                        : '₹' + discountValue.toFixed(2);
+                        : PosnicPro.kot.currencySign() + discountValue.toFixed(2);
                     var discountDesc = PosnicPro.escapeHtml(kot.discount_description || '');
                     discountHtml = `
                         <div style="font-size: 13px; color: #ffc107; margin-top: 4px; display: flex; align-items: center; gap: 6px;">
@@ -614,7 +617,7 @@ PosnicPro.kot = {
                                 <td style="padding: 6px 0; width: 30px;">${idx + 1}.</td>
                                 <td style="padding: 6px 0;">${displayName}</td>
                                 <td style="padding: 6px 0; text-align: right; width: 80px;">
-                                    <span class="kot-item-price-display" data-sale-id="${kot._id}" data-item-id="${itemId}" style="font-weight: 600; color: #28a745;">₹${itemPrice.toFixed(2)}</span>
+                                    <span class="kot-item-price-display" data-sale-id="${kot._id}" data-item-id="${itemId}" style="font-weight: 600; color: #28a745;">${PosnicPro.kot.currencySign()}${itemPrice.toFixed(2)}</span>
                                 </td>
                                 <td style="padding: 6px 0; text-align: right; width: 140px;">
                                     <div class="kot-item-qty-display" data-sale-id="${kot._id}" data-item-id="${itemId}" style="display: inline-flex; align-items: center; justify-content: flex-end;">
@@ -662,7 +665,7 @@ PosnicPro.kot = {
                                         </span>
                                     </div>
                                     <div class="kot-total-display" data-sale-id="${kot._id}" style="font-size: 18px; font-weight: 700; color: #28a745;">
-                                        Total: <span class="kot-total-amount">₹${total}</span>
+                                        Total: <span class="kot-total-amount">${PosnicPro.kot.currencySign()}${total}</span>
                                     </div>
                                     ${discountHtml}
                                 </div>
@@ -805,7 +808,7 @@ PosnicPro.kot = {
                     // Update the displayed price for this item
                     var $priceDisplay = $('.kot-item-price-display[data-sale-id="' + saleId + '"][data-item-id="' + itemId + '"]');
                     console.log('Found price display elements for', itemId, ':', $priceDisplay.length);
-                    $priceDisplay.text('₹' + finalPrice.toFixed(2));
+                    $priceDisplay.text(PosnicPro.kot.currencySign() + finalPrice.toFixed(2));
                     
                     // Also update the data-item-price attribute for quantity controls
                     $('.kot-item-qty-controls[data-sale-id="' + saleId + '"][data-item-id="' + itemId + '"]').attr('data-item-price', finalPrice.toFixed(2));
@@ -1183,7 +1186,7 @@ PosnicPro.kot = {
                     <td style="padding: 6px 0; width: 30px;">${rowIndex}.</td>
                     <td style="padding: 6px 0;">${PosnicPro.kot._escape(itemName)}</td>
                     <td style="padding: 6px 0; text-align: right; width: 80px;">
-                        <span class="kot-item-price-display" data-sale-id="${saleId}" data-item-id="${itemId}" style="font-weight: 600; color: #28a745;">₹${parseFloat(itemPrice).toFixed(2)}</span>
+                        <span class="kot-item-price-display" data-sale-id="${saleId}" data-item-id="${itemId}" style="font-weight: 600; color: #28a745;">${PosnicPro.kot.currencySign()}${parseFloat(itemPrice).toFixed(2)}</span>
                     </td>
                     <td style="padding: 6px 0; text-align: right; width: 140px;">
                         <div class="kot-item-qty-display" data-sale-id="${saleId}" data-item-id="${itemId}" style="display: none; align-items: center; justify-content: flex-end;">
@@ -1265,7 +1268,7 @@ PosnicPro.kot = {
                         }
                         
                         // Update the displayed price for this item
-                        $('.kot-item-price-display[data-sale-id="' + saleId + '"][data-item-id="' + itemId + '"]').text('₹' + finalPrice.toFixed(2));
+                        $('.kot-item-price-display[data-sale-id="' + saleId + '"][data-item-id="' + itemId + '"]').text(PosnicPro.kot.currencySign() + finalPrice.toFixed(2));
                         
                         total += (qty * finalPrice);
                     }
@@ -1274,7 +1277,7 @@ PosnicPro.kot = {
 
             console.log('Total calculated:', total);
             // Update total display
-            $('.kot-total-display[data-sale-id="' + saleId + '"] .kot-total-amount').text('₹' + total.toFixed(2));
+            $('.kot-total-display[data-sale-id="' + saleId + '"] .kot-total-amount').text(PosnicPro.kot.currencySign() + total.toFixed(2));
         }, function() {
             // On error, use stored prices from data attributes
             var total = 0;
@@ -1283,7 +1286,7 @@ PosnicPro.kot = {
                 var price = parseFloat($(this).data('item-price')) || 0;
                 total += (qty * price);
             });
-            $('.kot-total-display[data-sale-id="' + saleId + '"] .kot-total-amount').text('₹' + total.toFixed(2));
+            $('.kot-total-display[data-sale-id="' + saleId + '"] .kot-total-amount').text(PosnicPro.kot.currencySign() + total.toFixed(2));
         });
     },
 
@@ -1792,7 +1795,7 @@ PosnicPro.kot = {
                                 <span class="text-muted" style="font-size: 13px; font-weight: 600; display: flex; align-items: center;">
                                     <i class="feather icon-clock" style="font-size: 14px; margin-right: 4px;"></i>${timeStr}
                                 </span>
-                                <span class="text-primary" style="font-size: 15px; font-weight: 700; display: flex; align-items: center;">₹${total}${discountIcon}</span>
+                                <span class="text-primary" style="font-size: 15px; font-weight: 700; display: flex; align-items: center;">${PosnicPro.kot.currencySign()}${total}${discountIcon}</span>
                             </div>
                             <div class="btn-group" role="group">
                                 <button type="button" class="btn btn-sm btn-outline-primary" onclick="PosnicPro.kot.viewKOT('${kot._id}')" title="View KOT" data-t-title="lang_view_kot" data-toggle="tooltip">
@@ -1870,7 +1873,7 @@ PosnicPro.kot = {
                                 <span class="text-muted" style="font-size: 13px; font-weight: 600; display: flex; align-items: center;">
                                     <i class="feather icon-clock" style="font-size: 14px; margin-right: 4px;"></i>${timeStr}
                                 </span>
-                                <span class="text-primary" style="font-size: 15px; font-weight: 700; display: flex; align-items: center;">₹${total}${discountIcon}</span>
+                                <span class="text-primary" style="font-size: 15px; font-weight: 700; display: flex; align-items: center;">${PosnicPro.kot.currencySign()}${total}${discountIcon}</span>
                             </div>
                             <div class="btn-group" role="group">
                                 <button type="button" class="btn btn-sm btn-outline-primary" onclick="PosnicPro.kot.viewKOT('${kot._id}')" title="View KOT" data-t-title="lang_view_kot" data-toggle="tooltip">
@@ -2049,7 +2052,7 @@ PosnicPro.kot = {
                     var discountValue = parseFloat(data.extra_discount);
                     var discountText = discountType === 'percent'
                         ? discountValue + '%'
-                        : '₹' + discountValue.toFixed(2);
+                        : PosnicPro.kot.currencySign() + discountValue.toFixed(2);
                     var discountDesc = data.discount_description ? ' - ' + data.discount_description : '';
                     $('#kot_view_discount_text').text(discountText + discountDesc);
                     $('#kot_view_discount_section').show();

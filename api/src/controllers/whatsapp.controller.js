@@ -2,6 +2,32 @@ const { redact } = require('../utils/redact');
 const whatsappService = require('../services/whatsapp.service');
 const BaseController = require('./base.controller');
 const qrcode = require('qrcode');
+const { ObjectId } = require('mongodb');
+
+async function currencyForSale(req, sale) {
+  const rawBranchId = sale?.branch_id?._id || sale?.branch_id || sale?.branch;
+  const rawLicense = req.tenantContext?.licenseId || req.user?.license || req.user?.license_id;
+  if (
+    !req.db ||
+    !ObjectId.isValid(String(rawBranchId || '')) ||
+    !ObjectId.isValid(String(rawLicense || ''))
+  )
+    return 'KSh';
+  try {
+    const branch = await req.db.collection('branches').findOne({
+      _id: new ObjectId(String(rawBranchId)),
+      license: new ObjectId(String(rawLicense)),
+    });
+    return (
+      branch?.currency_value?.[0]?.currency_sign ||
+      branch?.currency_type ||
+      branch?.currency ||
+      'KSh'
+    );
+  } catch {
+    return 'KSh';
+  }
+}
 
 const tenantScope = (req) =>
   req.tenantContext
@@ -400,6 +426,7 @@ class WhatsAppController extends BaseController {
                 console.log('Found sale data:', sale);
 
                 if (sale) {
+                  const currencySign = await currencyForSale(req, sale);
                   console.log('Original template message:', finalMessage);
 
                   // Populate branch if needed
@@ -509,6 +536,7 @@ class WhatsAppController extends BaseController {
                   finalMessage = finalMessage.replace(/{subtotal}/g, subtotal.toFixed(2));
                   finalMessage = finalMessage.replace(/{discount}/g, discount.toFixed(2));
                   finalMessage = finalMessage.replace(/{tax}/g, tax.toFixed(2));
+                  finalMessage = finalMessage.replace(/{currency_sign}/g, currencySign);
 
                   // GST breakdown
                   finalMessage = finalMessage.replace(/{cgst}/g, totalCGST.toFixed(2));
@@ -524,7 +552,7 @@ class WhatsAppController extends BaseController {
                       const itemTotal =
                         item.item_total || item.total_amount || item.total || item.price || '0';
                       console.log(`Item total for ${item.item_name}:`, itemTotal);
-                      itemsList += `${index + 1}. ${item.item_name} - Qty: ${item.item_quantity} - ₹${itemTotal}\n`;
+                      itemsList += `${index + 1}. ${item.item_name} - Qty: ${item.item_quantity} - ${currencySign}${itemTotal}\n`;
                     });
                     finalMessage = finalMessage.replace(/{items_list}/g, itemsList);
                   } else {
@@ -823,19 +851,21 @@ class WhatsAppController extends BaseController {
 
       // Replace template variables with actual data
       let message = template.message;
+      const currencySign = await currencyForSale(req, sale);
 
       // Common variables
       message = message.replace(/{customer_name}/g, sale.customer_name || 'Valued Customer');
       message = message.replace(/{sale_id}/g, sale.sales_id || sale._id);
       message = message.replace(/{sale_date}/g, new Date(sale.date).toLocaleDateString());
       message = message.replace(/{total_amount}/g, sale.sales_total || '0');
+      message = message.replace(/{currency_sign}/g, currencySign);
       message = message.replace(/{company_name}/g, 'Your Company'); // You can get this from settings
 
       // Items list
       if (sale.items && sale.items.length > 0) {
         let itemsList = '\n📋 Items:\n';
         sale.items.forEach((item, index) => {
-          itemsList += `${index + 1}. ${item.item_name} - Qty: ${item.item_quantity} - ₹${item.item_total}\n`;
+          itemsList += `${index + 1}. ${item.item_name} - Qty: ${item.item_quantity} - ${currencySign}${item.item_total}\n`;
         });
         message = message.replace(/{items_list}/g, itemsList);
       } else {

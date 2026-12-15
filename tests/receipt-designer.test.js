@@ -1301,6 +1301,7 @@ test('RP 4200 migrates saved 80 mm content independently and keeps email and row
 
 test('fast text preserves rendered payment allocations and rounding; graphics and Tamil fall back', () => {
     const { dom, engine } = setup();
+    dom.window.PosnicPro.local.get = key => key === 'currencySign' ? '₹' : '';
     try {
         const html = '<section class="rd-document"><h1>Shop</h1><table><tr><th>Item</th><th>Qty</th><th>Amount</th></tr><tr><td>Rice</td><td>2</td><td>499.50</td></tr></table><div>Round Off <span>₹0.50</span></div><div>Total ₹500.00</div><div>UPI ₹300.00</div><div>Cash ₹200.00</div><div style="display:none">secret@example.com</div></section>';
         const lines = engine.fastLines(html);

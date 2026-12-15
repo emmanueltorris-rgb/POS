@@ -19,6 +19,7 @@ jest.mock('../../../src/routes/dashboard.routes', () => mockRouteStub());
 jest.mock('../../../src/routes/easy-tables.routes', () => mockRouteStub());
 jest.mock('../../../src/routes/expenses.routes', () => mockRouteStub());
 jest.mock('../../../src/routes/install.routes', () => mockRouteStub());
+jest.mock('../../../src/routes/mpesa.routes', () => mockRouteStub());
 jest.mock('../../../src/routes/items.routes', () => mockRouteStub());
 jest.mock('../../../src/routes/receivings.routes', () => mockRouteStub());
 jest.mock('../../../src/routes/registers.routes', () => mockRouteStub());

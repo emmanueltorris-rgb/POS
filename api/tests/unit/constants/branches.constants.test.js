@@ -18,8 +18,8 @@ describe('branches.constants', () => {
       TIME_ZONE: 'Asia/Calcutta',
       TIME_FORMAT: 'enable',
       LANGUAGE: 'english',
-      CURRENCY: 'INR',
-      CURRENCY_TEXT: '₹',
+      CURRENCY: 'KES',
+      CURRENCY_TEXT: 'KSh',
       THEME: 'default',
       PRINT_TYPE: 'standard',
     });

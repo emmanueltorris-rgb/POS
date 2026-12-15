@@ -36,8 +36,11 @@ describe('branch regional creation', () => {
   });
 });
 
-test('country aliases choose their own currency and unknown countries never fall back to INR', () => {
+test('country aliases choose their own currency and unknown countries use KES by default', () => {
   expect(regional({ country: 'Hong Kong' }).currency_value[0].currency_text).toBe('HKD');
   expect(regional({ country: 'gb' }).currency_value[0].currency_text).toBe('GBP');
-  expect(() => regional({ country: 'unknown' })).toThrow('Choose a valid currency');
+  expect(regional({ country: 'unknown' }).currency_value[0]).toEqual({
+    currency_text: 'KES',
+    currency_sign: 'KSh',
+  });
 });

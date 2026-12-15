@@ -788,8 +788,8 @@ PosnicPro.whatsapp = {
         const messageTextarea = $('#template_message');
         
         const defaultMessages = {
-            'sales_receipt': 'Dear {customer_name},\n\nThank you for your purchase! 🛍️\n\n📋 Sale Details:\n• Sale ID: {sale_id}\n• Date: {sale_date}\n• Total: ₹{total_amount}\n\n{items_list}\n\nVisit again! 😊',
-            'payment_reminder': 'Dear {customer_name},\n\nThis is a friendly reminder about your pending payment of ₹{total_amount} for Sale ID: {sale_id}.\n\nPlease make the payment at your earliest convenience.\n\nThank you!'
+            'sales_receipt': 'Dear {customer_name},\n\nThank you for your purchase! 🛍️\n\n📋 Sale Details:\n• Sale ID: {sale_id}\n• Date: {sale_date}\n• Total: {currency_sign}{total_amount}\n\n{items_list}\n\nVisit again! 😊',
+            'payment_reminder': 'Dear {customer_name},\n\nThis is a friendly reminder about your pending payment of {currency_sign}{total_amount} for Sale ID: {sale_id}.\n\nPlease make the payment at your earliest convenience.\n\nThank you!'
         };
         
         if (defaultMessages[templateType]) {

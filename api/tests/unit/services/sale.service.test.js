@@ -1514,6 +1514,22 @@ describe('SalesService', () => {
       );
     });
 
+    test('an M-Pesa tender stays unpaid until its provider callback is verified', async () => {
+      await salesService.processSale(
+        makeSaleData({ payment_mode: 'M-Pesa', multi_payment: { 'M-Pesa': 100 } }),
+        '',
+        'Add',
+        makeContext()
+      );
+      expect(salesRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          payment_status: 'Unpaid',
+          payment_pending: expect.any(Number),
+          paid_amount: 0,
+        })
+      );
+    });
+
     test('sets Partialy Paid status for partial_check=true with lower balance', async () => {
       const data = makeSaleData({
         payment_mode: 'Cash',

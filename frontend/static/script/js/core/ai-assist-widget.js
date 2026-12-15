@@ -167,7 +167,7 @@ $(function () {
             ['standard',access.models?.standardLabel||'Standard',i18n.t('lang_assist_standard_desc','Included with your plan.')],
             ...(access.models?.assigned||[]).map(m=>[m.id,m.label,({bedrock:'AWS Bedrock',openai:'OpenAI',anthropic:'Anthropic'})[m.provider]]),
             ...(access.models?.shop||[]).map(m=>[m.id,m.label,'Shop provider account']),
-            ...(access.models?.premium ? [['premium',access.models?.premiumLabel||'Advanced',access.models?.premium?i18n.t('lang_assist_paid_desc','Enabled for this shop.'):i18n.t('lang_assist_paid_locked','Paid upgrade through Posnic Support.')]] : [])
+            ...(access.models?.premium ? [['premium',access.models?.premiumLabel||'Advanced',access.models?.premium?i18n.t('lang_assist_paid_desc','Enabled for this shop.'):i18n.t('lang_assist_paid_locked','Paid upgrade through Cloudstack Support.')]] : [])
         ];
     }
     function effortLevels(){
@@ -332,9 +332,9 @@ $(function () {
                 lockFiles(unavailable);lockMic(unavailable);lockMode(unavailable);return;
             }
             const expired=data.state==='expired';
-            lockFiles(data.cloud?'':expired?'Renew Posnic Cloud to attach files and photos.':'Attach files and photos with Posnic Cloud.');
-            lockMode(data.cloud?'':expired?'Renew Posnic Cloud to read shop data and make changes.':'Community includes how-to help. Reading shop data and making changes require Posnic Cloud.');
-            lockMic(!data.cloud?(expired?'Renew Posnic Cloud to use voice dictation.':'Voice dictation is available in Posnic Cloud.'):data.voice?'':'Voice dictation hasn’t been configured for this Cloud shop.');
+            lockFiles(data.cloud?'':expired?'Renew Cloudstack Cloud to attach files and photos.':'Attach files and photos with Cloudstack Cloud.');
+            lockMode(data.cloud?'':expired?'Renew Cloudstack Cloud to read shop data and make changes.':'Community includes how-to help. Reading shop data and making changes require Cloudstack Cloud.');
+            lockMic(!data.cloud?(expired?'Renew Cloudstack Cloud to use voice dictation.':'Voice dictation is available in Cloudstack Cloud.'):data.voice?'':'Voice dictation hasn’t been configured for this Cloud shop.');
         }).catch(e=>{
             if(revision!==accessRevision)return;
             lockFiles(unavailable);lockMic(unavailable);lockMode(unavailable);line(e.message);
@@ -1659,7 +1659,7 @@ $(function () {
             if(local){
                 if(!access.cloud){
                     const offer=access.state==='expired'?'renew':access.state==='community'?'signup':null;
-                    line(offer==='renew'?'Renew Posnic Cloud to read attachments on this device.':offer?'Reading attachments on this device is available with Posnic Cloud.':'Reopen AI Assist to check file access for this outlet.',false,true);
+                    line(offer==='renew'?'Renew Cloudstack Cloud to read attachments on this device.':offer?'Reading attachments on this device is available with Cloudstack Cloud.':'Reopen AI Assist to check file access for this outlet.',false,true);
                     cloudOffer(offer);return;
                 }
                 if(named?.message){line(named.message,false,true);return;}

@@ -287,7 +287,7 @@ function buildSales({
        * items_total is THE revenue field: the shop's own dashboard, the
        * intranet's business stats and every report sum `$items_total` -
        * and these docs did not carry it, so a fresh demo shop greeted its
-       * brand-new owner with fourteen bills and ₹0 revenue on every
+       * brand-new owner with fourteen bills and KSh 0 revenue on every
        * screen. The zeros beside it are the companion fields the same
        * aggregations subtract or group by; absent, they read as
        * "undefined" in histories and skew nothing only by luck.
