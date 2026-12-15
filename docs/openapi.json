@@ -166,6 +166,10 @@
       "description": "Mounted at /mobile/v1"
     },
     {
+      "name": "Mpesa",
+      "description": "Mounted at /mpesa"
+    },
+    {
       "name": "Online ordering",
       "description": "Mounted at /online-ordering"
     },
@@ -15952,6 +15956,156 @@
         "parameters": [
           {
             "name": "saleId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "400": {
+            "description": "Validation failed"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "500": {
+            "description": "Server error"
+          }
+        }
+      }
+    },
+    "/mpesa/callback": {
+      "post": {
+        "summary": "error",
+        "operationId": "post_mpesa_callback",
+        "tags": [
+          "Mpesa"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "400": {
+            "description": "Validation failed"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "500": {
+            "description": "Server error"
+          }
+        },
+        "description": "Request body is not yet documented. This endpoint has no validation middleware, so its shape cannot be derived from the source. Adding validation improves both runtime safety and this document."
+      }
+    },
+    "/mpesa/settings": {
+      "get": {
+        "summary": "error",
+        "operationId": "get_mpesa_settings",
+        "tags": [
+          "Mpesa"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "400": {
+            "description": "Validation failed"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "500": {
+            "description": "Server error"
+          }
+        }
+      },
+      "put": {
+        "summary": "error",
+        "operationId": "put_mpesa_settings",
+        "tags": [
+          "Mpesa"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "400": {
+            "description": "Validation failed"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "500": {
+            "description": "Server error"
+          }
+        },
+        "description": "Request body is not yet documented. This endpoint has no validation middleware, so its shape cannot be derived from the source. Adding validation improves both runtime safety and this document."
+      }
+    },
+    "/mpesa/test": {
+      "post": {
+        "summary": "error",
+        "operationId": "post_mpesa_test",
+        "tags": [
+          "Mpesa"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "400": {
+            "description": "Validation failed"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "500": {
+            "description": "Server error"
+          }
+        },
+        "description": "Request body is not yet documented. This endpoint has no validation middleware, so its shape cannot be derived from the source. Adding validation improves both runtime safety and this document."
+      }
+    },
+    "/mpesa/stkpush/v1/processrequest": {
+      "post": {
+        "summary": "error",
+        "operationId": "post_mpesa_stkpush_v1_processrequest",
+        "tags": [
+          "Mpesa"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "400": {
+            "description": "Validation failed"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "500": {
+            "description": "Server error"
+          }
+        },
+        "description": "Request body is not yet documented. This endpoint has no validation middleware, so its shape cannot be derived from the source. Adding validation improves both runtime safety and this document."
+      }
+    },
+    "/mpesa/status/{id}": {
+      "get": {
+        "summary": "error",
+        "operationId": "get_mpesa_status_id",
+        "tags": [
+          "Mpesa"
+        ],
+        "parameters": [
+          {
+            "name": "id",
             "in": "path",
             "required": true,
             "schema": {
