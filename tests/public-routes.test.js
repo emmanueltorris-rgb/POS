@@ -212,6 +212,11 @@ const ALLOWED_ANONYMOUS = {
     // for callers who have logged in.
     '/', '/health',
   ],
+  'mpesa.routes.js': [
+    // Safaricom calls this webhook without a POS JWT. Verify the callback
+    // payload and transaction state at the authoritative transaction service.
+    '/callback',
+  ],
 };
 
 /*

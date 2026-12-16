@@ -433,17 +433,6 @@ async function isFirstTimeSetup() {
   }
 }
 
-/*
- * installDemoData stood here, seeding a first user of admin / admin123.
- *
- * It was never called - a database with no users shows the installation
- * wizard, and the operator chooses their own credentials there. But the
- * password was a literal in a file that ships inside the installer, so
- * publishing this repository would have published what reads like a working
- * default login for every Posnic ever installed. Dead code is no defence: it
- * needs one caller to become true.
- */
-
 async function setupMongoDB() {
   console.log('\n============================================================');
   console.log('MongoDB Setup Check');
@@ -454,10 +443,33 @@ async function setupMongoDB() {
   const savedMongoUri = loadCredentials();
   if (savedMongoUri) {
     process.env.MONGODB_URI = savedMongoUri;
+    let userCount = null;
+    let client;
+    try {
+      client = new MongoClient(savedMongoUri, {
+        serverSelectionTimeoutMS: 5000,
+        connectTimeoutMS: 5000,
+      });
+      await client.connect();
+      userCount = await client.db(DB_NAME).collection('users').countDocuments();
+    } catch (error) {
+      console.warn('⚠️ Could not check users in the saved database:', error.message);
+    } finally {
+      if (client) await client.close().catch(() => {});
+    }
+    if (userCount === 0) {
+      console.log('📋 Saved database has no users - showing first-time setup');
+      return {
+        success: true,
+        userCount: 0,
+        needsWizard: true,
+        mongoUri: savedMongoUri,
+      };
+    }
     console.log('Existing installation found - using startup fast path');
     return {
       success: true,
-      userCount: null,
+      userCount,
       needsWizard: false,
       mongoUri: savedMongoUri
     };

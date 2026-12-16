@@ -14,7 +14,7 @@
  * the same API process out of frontend/public, so one URL is the whole app.
  *
  * Nothing here reads production credentials: the URI is localhost, the JWT
- * secret is a throwaway, and the tenant is whatever you seed.
+ * secret is a throwaway, and this helper does not seed users or tenants.
  */
 const path = require('path');
 const fs = require('fs');
@@ -89,64 +89,13 @@ async function main() {
   require(path.join(__dirname, '..', 'server.js'));
 
   /*
-   * A shop to log into. Installed once through the real installation
-   * endpoint - the same path a genuine tenant takes - so the local copy
-   * exercises production code rather than a special test fixture.
+   * The database starts empty. Create an account explicitly through the
+   * installation or sign-up flow; this helper never provisions a login.
    */
-  const LOGIN = { user: 'local@posnic.test', pass: 'Local@12345' };
-  setTimeout(async () => {
-    try {
-      const base = 'http://localhost:' + PORT;
-      /*
-       * Install exactly ONCE per local database. Re-running install/add on
-       * an existing license does NOT upsert - it creates a NEW branch id
-       * every time, orphaning the previous branch's items and settings
-       * (that is how the local shop kept "losing" its catalogue between
-       * restarts). Until the endpoint is made idempotent server-side, a
-       * marker beside the data files is the guard.
-       */
-      const installedMarker = path.join(DB_DIR, 'installed.marker');
-      if (!fs.existsSync(installedMarker)) {
-        const res = await fetch(base + '/api/install/add', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            key: process.env.POSNIC_KEY,
-            secret: process.env.POSNIC_SECRET,
-            register_companyname: 'Local Test Shop',
-            register_username: LOGIN.user,
-            register_useremail: LOGIN.user,
-            register_userphone: '9000000000',
-            register_userpassword: LOGIN.pass,
-            /* a real, stable ObjectId so restarts reuse the same shop */
-            register_license: 'local'.split('').map(function (c) { return c.charCodeAt(0).toString(16); }).join('').padEnd(24, '0'),
-            register_firstname: 'Local',
-            register_lastname: 'Tester',
-            /* the installer builds a default customer from these */
-            register_country: 'India',
-            register_countryid: '101',
-            register_state: 'Tamil Nadu',
-            register_stateid: '4035',
-            register_currency: 'INR',
-            register_timezone: 'Asia/Kolkata',
-            /* register_demo, not demo_data. The install service reads only
-               the former, so this script has been creating an EMPTY local shop
-               all along - 'demo_data' was silently ignored. */
-            register_demo: 'yes',
-            businessType: 'supermarket',
-          }),
-        }).then((r) => r.json()).catch((e) => ({ error: e.message }));
-        console.log('[local] shop install: ' + (res && (res.message || res.type || res.error || 'done')));
-        if (res && res.type !== 'error' && !res.error) {
-          fs.writeFileSync(installedMarker, new Date().toISOString());
-        }
-      }
-    } catch (e) {
-      console.log('[local] shop install skipped: ' + e.message);
-    }
+  setTimeout(() => {
     console.log('\n' + '='.repeat(66));
     console.log('  POSNIC (LOCAL)  ->  http://localhost:' + PORT + '/login.html');
-    console.log('  login: ' + LOGIN.user + '   password: ' + LOGIN.pass);
+    console.log('  no account is pre-created; use the setup or sign-up flow');
     console.log('  database: local only (api/.local-db) - production untouched');
     console.log('='.repeat(66) + '\n');
   }, 3000);

@@ -30,7 +30,7 @@ function sendCloudPaused(req, res, tenant) {
     ...headers,
     'Content-Type': 'text/html; charset=utf-8',
     'Content-Security-Policy':
-      "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+      "default-src 'none'; style-src 'unsafe-inline'; connect-src 'self' https://*.supabase.co wss://*.supabase.co; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
   });
   res.end(
     req.method === 'HEAD'

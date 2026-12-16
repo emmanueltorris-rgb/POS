@@ -38,7 +38,7 @@ class BrowserCloudAuth {
       const server = http.createServer(async (req, res) => {
         res.setHeader('Cache-Control', 'no-store');
         res.setHeader('Referrer-Policy', 'no-referrer');
-        res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
+        res.setHeader('Content-Security-Policy', "default-src 'none'; connect-src 'self' https://*.supabase.co wss://*.supabase.co; frame-ancestors 'none'");
         let url;
         try { url = new URL(req.url, redirectUri); }
         catch { res.writeHead(400); res.end('Invalid authorization response.'); return; }
@@ -65,7 +65,7 @@ class BrowserCloudAuth {
           const nonce = crypto.randomBytes(18).toString('base64url');
           res.setHeader('Content-Type', 'text/html; charset=utf-8');
           res.setHeader('X-Content-Type-Options', 'nosniff');
-          res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'nonce-" + nonce + "'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+          res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'nonce-" + nonce + "'; connect-src 'self' https://*.supabase.co wss://*.supabase.co; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
           res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Computer authorized · Posnic</title>
 <style nonce="${nonce}">

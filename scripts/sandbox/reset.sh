@@ -127,6 +127,15 @@ else
   RESEED=yes
 fi
 
+# Captured snapshots may contain historical demo accounts. The sandbox reset
+# must always finish with no login users, regardless of snapshot contents.
+if mongosh "$DB" --quiet --eval 'const result = db.getCollection("users").deleteMany({}); print("removed " + result.deletedCount + " user account(s)")' 2>&1 | tee -a "$LOG"; then
+  say "sandbox user collection is empty"
+else
+  say "ERROR: could not clear sandbox user accounts; refusing to restart"
+  exit 1
+fi
+
 pm2 start "$APP" >/dev/null 2>&1 || pm2 restart "$APP" >/dev/null 2>&1
 sleep 4
 

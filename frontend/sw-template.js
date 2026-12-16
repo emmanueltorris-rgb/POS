@@ -163,6 +163,14 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  /* Runtime deployment configuration must never be served stale by the SW. */
+  if (/\/supabase-config\.json$/.test(url.pathname)) {
+    event.respondWith(
+      fetch(request, { cache: "no-store" }).catch(() => Response.error()),
+    );
+    return;
+  }
+
   if (REFERENCE.test(url.pathname) || LANGUAGE_PACK.test(url.pathname)) {
     event.respondWith(
       caches

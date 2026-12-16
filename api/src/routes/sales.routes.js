@@ -475,7 +475,122 @@ router.post(
 
 router.use(protect);
 
-// Payment corrections are a separate workflow: never collect money again.
+router.post('/mpesa/supabase-complete', async (req, res) => {
+  try {
+    const saleId = String(req.body?.saleId || '');
+    const receipt = String(req.body?.receipt || '').trim();
+    const checkoutRequestId = String(req.body?.checkoutRequestId || '').trim();
+    const { ObjectId } = require('mongodb');
+    if (!ObjectId.isValid(saleId) || !/^[A-Z0-9]{8,12}$/.test(receipt)) {
+      return res
+        .status(400)
+        .json({
+          type: 'error',
+          message: 'A valid sale and M-Pesa receipt are required.',
+          data: null,
+        });
+    }
+    const scope = req.tenantContext || {};
+    const licenseId = scope.licenseId || req.user?.license || req.user?.license_id;
+    const branchId = scope.branchId || req.user?.branch_id || req.user?.branch?._id;
+    if (
+      !req.db ||
+      !licenseId ||
+      !branchId ||
+      !ObjectId.isValid(String(branchId)) ||
+      !ObjectId.isValid(String(licenseId))
+    ) {
+      return res
+        .status(400)
+        .json({ type: 'error', message: 'Valid branch context is required.', data: null });
+    }
+    const sales = req.db.collection('sales');
+    const sale = await sales.findOne({
+      _id: new ObjectId(saleId),
+      license: new ObjectId(String(licenseId)),
+      branch_id: new ObjectId(String(branchId)),
+    });
+    if (!sale)
+      return res
+        .status(404)
+        .json({ type: 'error', message: 'Sale not found for this branch.', data: null });
+    if (sale.payment_status === 'Paid' && sale.mpesa_receipt === receipt) {
+      return res.json({
+        type: 'success',
+        data: { settled: true, receipt },
+        message: 'M-Pesa payment verified.',
+      });
+    }
+    if (sale.payment_status !== 'Unpaid') {
+      return res
+        .status(409)
+        .json({ type: 'error', message: 'Only an unpaid M-Pesa sale can be settled.', data: null });
+    }
+    const amount = Math.round(Number(sale.payment_pending));
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
+      return res
+        .status(422)
+        .json({
+          type: 'error',
+          message: 'A valid whole-number KES balance is required.',
+          data: null,
+        });
+    }
+    const updated = await sales.updateOne(
+      {
+        _id: sale._id,
+        license: sale.license,
+        branch_id: sale.branch_id,
+        payment_status: 'Unpaid',
+        payment_pending: sale.payment_pending,
+      },
+      {
+        $set: {
+          payment_status: 'Paid',
+          payment_pending: 0,
+          paid_amount: amount,
+          balance: 0,
+          payment_mode: 'M-Pesa',
+          multi_payment: { 'M-Pesa': amount },
+          mpesa_receipt: receipt,
+          mpesa_checkout_request_id: checkoutRequestId,
+          payment_description: `M-Pesa receipt ${receipt}`,
+          updated_at: new Date(),
+        },
+      }
+    );
+    if (updated.modifiedCount !== 1) {
+      return res
+        .status(409)
+        .json({ type: 'error', message: 'The sale could not be settled safely.', data: null });
+    }
+    await req.db
+      .collection('cashregister')
+      .updateOne(
+        { license: sale.license, branch_id: sale.branch_id, 'register_sales.sale_id': sale._id },
+        {
+          $set: {
+            'register_sales.$.register_paymentmode': 'M-Pesa',
+            'register_sales.$.multi_payment': { 'M-Pesa': amount },
+          },
+        }
+      );
+    return res.json({
+      type: 'success',
+      data: { settled: true, receipt },
+      message: 'M-Pesa payment verified.',
+    });
+  } catch (error) {
+    return res
+      .status(500)
+      .json({
+        type: 'error',
+        message: error.message || 'Could not settle the M-Pesa payment.',
+        data: null,
+      });
+  }
+});
+
 const paymentCorrection = require('../services/payment-correction');
 const correctionRoute = (handler) => async (req, res) => {
   try {

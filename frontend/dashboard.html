@@ -2,14 +2,9 @@
 <html lang="en">
     <head>
         <link type='file' href='layouts/session-context.html' />
+        <script type="application/javascript" src="script/vendor/supabase.js"></script>
         <script>
-            function requirePosnicLogin() {
-                if (hasPosnicLoginContext()) return;
-                document.documentElement.style.display = 'none';
-                window.location.replace('login.html');
-            }
-            requirePosnicLogin();
-            window.addEventListener('pageshow', requirePosnicLogin);
+            // Supabase Auth in supabase-auth.js is the protected-page session guard.
         </script>
         <!--
             The shop's theme, before the first paint.

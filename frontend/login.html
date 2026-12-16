@@ -2,6 +2,7 @@
 <html lang="en">
     <head>
         <link type='file' href='layouts/session-context.html' />
+        <script type="application/javascript" src="script/vendor/supabase.js"></script>
         <script type="application/javascript" src="script/login.js"></script>
 
         <script>
@@ -134,9 +135,16 @@
                                         </form>
 
                                         <form id="login_form" method="post">
-                                            <h4 class="text-primary my-4"><lang class="lang_login">Login</lang></h4>
+                                            <div class="d-flex mb-3" style="gap:8px;">
+                                                <button type="button" id="auth_mode_login" class="btn btn-sm btn-outline-primary" aria-pressed="false">Log In</button>
+                                                <button type="button" id="auth_mode_signup" class="btn btn-sm btn-primary active" aria-pressed="true">Sign Up</button>
+                                            </div>
+                                            <h4 class="text-primary my-4">Sign Up</h4>
+                                            <div class="form-group" id="auth_full_name_group">
+                                                <input type="text" class="form-control border-control" id="auth_full_name" name="auth_full_name" minlength="2" maxlength="100" placeholder="Full name" autocomplete="name">
+                                            </div>
                                             <div class="form-group loader-login">
-                                                <input type="text" class="form-control border-control" id="username" name="username" minlength="3" maxlength="250" placeholder="Enter username (or) email here" data-t-placeholder="lang_enter_username_or_email_here" autocomplete="username" required>
+                                                <input type="email" class="form-control border-control" id="username" name="username" minlength="3" maxlength="250" placeholder="Enter email address" autocomplete="off" value="" required>
                                             </div>
 
                                             <div class="form-group right-inner-addon input-container">
@@ -157,21 +165,18 @@
                                                 </div>
                                             </div>
                                             <div id="login_error" class="alert alert-danger text-left" style="display:none;padding:10px 12px;font-size:14px;margin-bottom:12px;"></div>
-                                            <button type="button" id="login_button" class="btn btn-success btn-lg btn-block font-18"><lang class="lang_login_title">Log in</lang></button>
+                                            <button type="button" id="login_button" class="btn btn-success btn-lg btn-block font-18">Create Account</button>
                                         </form>
 
                                         <form id="forget_form" style="display:none;"> 
                                             <h4 class="text-primary my-4"><lang class="lang_forgot">Forgot Password !</lang> </h4>
                                             <p class="mb-4" style="font-weight: 510;"><lang class="lang_forget_description">Enter the email address below to receive reset password instructions.</lang></p>
                                             <div class="form-group">
-                                                <input type="email" class="form-control border-control" id="email" name="email" placeholder="Enter email here" data-t-placeholder="lang_enter_email_here" required>
+                                                <input type="email" class="form-control border-control" id="email" name="email" placeholder="Enter email address" autocomplete="off" value="" required>
                                             </div>                          
                                             <button type="submit" class="btn btn-success btn-lg btn-block font-18"><lang class="lang_foget_mail">Reset Password</lang></button>
-                                            <p id="offline_recovery_email_help" class="mt-3" hidden><lang class="lang_email_unavailable_use_the_recovery_codes_y">Email unavailable? Use the recovery codes you saved when setting up this shop.</lang></p>
                                             <p class="mb-0 mt-3"><lang class="lang_remeber_password">Already have a Cloudstack account? </lang><a id="Loginslide" href="#"><lang class="lang_login_title">Log in </lang></a></p>
                                         </form>
-
-                                        <p id="offline_recovery_login" class="text-center mt-3" hidden><button type="button" class="btn btn-link" id="offline_recovery_open"><lang class="lang_recover_with_an_offline_code">Recover with an offline code</lang></button></p>
 
 
                                         <form id="registerselect_form" style="display:none;"> 
@@ -242,7 +247,7 @@
         <!-- End Container bar -->
     </body>
 
-    <script type="text/javascript">
+    <script>
         $(document).ready(function () {
             let loader = $(".loader-login");
             loader.find(".loadingSpinner:first").remove();

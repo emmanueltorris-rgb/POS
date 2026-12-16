@@ -11,8 +11,9 @@ history is a box nobody can recreate after it breaks.
 | File | What |
 |---|---|
 | `bootstrap.sh` | Prepares a fresh Ubuntu 24.04 machine: Node, MongoDB, nginx, pm2, and secrets generated **on that machine** |
-| `nginx-develop.conf` | Proxy, rate limit, `robots.txt`, and the sandbox banner |
+| `nginx-develop.conf` | Proxy, rate limit, `robots.txt`, and the sandbox banner (no demo login panel) |
 | `reset.sh` | Returns the sandbox to a known state; run nightly by cron |
+| `seed.js` | Adds non-user demo business data only when an installed shop already exists |
 
 ## The rule all of this follows
 
@@ -56,6 +57,11 @@ once with sensible demo products, capture it, and every night returns to that.
 
 Capture refuses a dump under 2 KB. Seeding from an empty database would wipe the
 sandbox every night while looking like it was working.
+
+Every reset removes the `users` collection after restoring a captured snapshot.
+The seeder never installs a shop, creates an account, or prints credentials.
+The sandbox therefore has no shared demo login; create an account explicitly
+through the setup/signup flow when testing it.
 
 ## Rebuilding it
 
