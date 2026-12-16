@@ -2,6 +2,8 @@
   "name": "pos",
   "compatibility_date": "2026-12-16",
   "assets": {
-    "directory": "./frontend/public"
-  }
+    "directory": "./frontend/public",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "none",
+  },
 }

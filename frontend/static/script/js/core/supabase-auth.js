@@ -8,7 +8,7 @@
     function config() {
         if (!configPromise) {
             configPromise = (async function () {
-                var candidates = ['./supabase-config.json', '/public/supabase-config.json', 'static/supabase-config.json'];
+                var candidates = ['/supabase-config.json', '/static/supabase-config.json', '/public/supabase-config.json'];
                 var seen = {};
                 var failures = [];
                 for (var i = 0; i < candidates.length; i++) {
@@ -113,12 +113,33 @@
             var errorBox = document.getElementById('login_error');
 
             function showError(message) {
-                if (errorBox) { errorBox.textContent = message; errorBox.style.display = 'block'; }
-                else if (window.PosnicPro) window.PosnicPro.alert('error', message);
+                if (errorBox) {
+                    errorBox.classList.remove('alert-success');
+                    errorBox.classList.add('alert-danger');
+                    errorBox.textContent = message;
+                    errorBox.style.display = 'block';
+                } else if (window.PosnicPro) {
+                    window.PosnicPro.alert('error', message);
+                }
+            }
+
+            function showSuccess(message) {
+                if (errorBox) {
+                    errorBox.classList.remove('alert-danger');
+                    errorBox.classList.add('alert-success');
+                    errorBox.textContent = message;
+                    errorBox.style.display = 'block';
+                } else if (window.PosnicPro) {
+                    window.PosnicPro.alert('success', message);
+                }
             }
 
             function clearError() {
-                if (errorBox) { errorBox.textContent = ''; errorBox.style.display = 'none'; }
+                if (errorBox) {
+                    errorBox.textContent = '';
+                    errorBox.style.display = 'none';
+                    errorBox.classList.remove('alert-success', 'alert-danger');
+                }
             }
 
             function setMode(next) {
@@ -145,7 +166,7 @@
             if (loginTab) loginTab.addEventListener('click', function (event) { event.preventDefault(); setMode('login'); });
             if (signupTab) signupTab.addEventListener('click', function (event) { event.preventDefault(); setMode('signup'); });
 
-            if (submit) submit.addEventListener('click', async function (event) {
+            if (loginForm) loginForm.addEventListener('submit', async function (event) {
                 event.preventDefault();
                 clearError();
                 var mail = String(email ? email.value : '').trim();
@@ -164,7 +185,7 @@
                         });
                         if (signedUp.error) throw signedUp.error;
                         if (signedUp.data && signedUp.data.user && !signedUp.data.session) {
-                            showError('Account created. Check your email to confirm your account before logging in.');
+                            showSuccess('Account created. Check your email to confirm your account before logging in.');
                         } else if (signedUp.data && signedUp.data.session) {
                             window.location.replace('dashboard.html#/dashboard');
                         }
@@ -183,7 +204,12 @@
             setMode('signup');
         }).catch(function (error) {
             var box = document.getElementById('login_error');
-            if (box) { box.textContent = error.message || 'Supabase authentication is unavailable.'; box.style.display = 'block'; }
+            if (box) {
+                box.classList.remove('alert-success');
+                box.classList.add('alert-danger');
+                box.textContent = error.message || 'Supabase authentication is unavailable.';
+                box.style.display = 'block';
+            }
         });
     }
 
@@ -237,7 +263,7 @@
     }
 
     var page = (window.location.pathname || '').split('/').pop() || '';
-    if (/login\.html$/.test(page) || page === '') {
+    if (/^login(?:\.html)?$/.test(page) || page === '') {
         if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initLogin);
         else initLogin();
     } else if (/dashboard\.html$/.test(page)) {

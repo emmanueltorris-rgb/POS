@@ -46,3 +46,8 @@ test('login email field has no legacy local-account prefill', () => {
   assert.doesNotMatch(login, /local@posnic\.test|posnic\.test/);
   assert.doesNotMatch(auth, /supabase_email|localStorage\.getItem\(['"](?:email|username)['"]\)/);
 });
+
+test('Supabase auth initializes on clean and .html login routes', () => {
+  const auth = read('frontend', 'static', 'script', 'js', 'core', 'supabase-auth.js');
+  assert.match(auth, /\^login\(\?:\\\.html\)\?/);
+});
