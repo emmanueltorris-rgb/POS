@@ -38,13 +38,13 @@ test.afterEach(() => {
  * The real file is evaluated - not a copy of its logic - so a change to it
  * that stops the badge appearing fails here.
  */
-function till({ queue = [], ringing = [], fails = false } = {}) {
+function till({ queue = [], ringing = [], fails = false, url = 'https://shop.example/' } = {}) {
   const dom = new JSDOM(
     '<body><ul><li id="online_orders_menu"><a href="#/onlineorders" id="view_onlineorders_page">Online orders</a></li></ul></body>',
     /* pretendToBeVisual, because without it jsdom reports visibilityState
        'prerender' and document.hidden true - and the watcher deliberately
        does not poll a page nobody is looking at, so nothing would run. */
-    { url: 'https://shop.example/', runScripts: 'outside-only', pretendToBeVisual: true }
+    { url, runScripts: 'outside-only', pretendToBeVisual: true }
   );
   const { window } = dom;
   windows.add(window);
@@ -92,6 +92,15 @@ test('the queue is counted on the menu, from wherever the person is standing', (
   till1.window.PosnicOnlineOrderWatch.look();
   assert.strictEqual(till1.document.querySelector('.online-orders-badge'), null);
   till1.window.close();
+});
+
+test('static workers.dev deployments do not request the API polling route', () => {
+  const hosted = till({ url: 'https://pos.example.workers.dev/' });
+  assert.strictEqual(hosted.calls.asked, 0, 'static hosting must not request the unavailable API route');
+  hosted.document.dispatchEvent(new hosted.window.Event('visibilitychange'));
+  hosted.window.PosnicOnlineOrderWatch.look();
+  assert.strictEqual(hosted.calls.asked, 0, 'visibility changes must not restart static polling');
+  hosted.window.close();
 });
 
 test('a cancellation the customer asked for is said, once, and said differently', () => {

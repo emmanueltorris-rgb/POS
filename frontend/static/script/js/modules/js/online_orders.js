@@ -18,6 +18,10 @@
  * printed for one order, and two tickets is two lots of food.
  */
 PosnicPro.onlineorders = {
+    staticSupabaseMode: function () {
+        if (window.CloudstackStaticSupabaseMode) return window.CloudstackStaticSupabaseMode.isActive();
+        return !window.electronAPI && /(?:^|\.)(?:workers\.dev|pages\.dev)$/i.test(window.location.hostname || '');
+    },
     showDataTablePage: function () {
         PosnicPro.HideSideBarModal();
         $(".vertical-layout").removeClass("toggle-menu");
@@ -220,6 +224,7 @@ PosnicPro.onlineorders = {
      */
     watch: function () {
         var self = PosnicPro.onlineorders;
+        if (self.staticSupabaseMode()) return;
         if (self._watching) return;
         self._watching = setInterval(function () {
             if (document.hidden) return;
@@ -247,6 +252,11 @@ PosnicPro.onlineorders = {
     },
     load: function () {
         var self = PosnicPro.onlineorders;
+        if (self.staticSupabaseMode()) {
+            self.queue = [];
+            self.paintQueue();
+            return;
+        }
         self.watch();
         $('#online-order-query,#online-order-fulfilment').off('.queueFilter').on('input.queueFilter change.queueFilter', function () { self.paintQueue(); });
         var loader = $('.loader-view-onlineorders');

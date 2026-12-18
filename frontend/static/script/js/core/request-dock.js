@@ -39,6 +39,11 @@
   var known = [];
   var busy = {};
 
+  function staticSupabaseMode() {
+    if (window.CloudstackStaticSupabaseMode) return window.CloudstackStaticSupabaseMode.isActive();
+    return !window.electronAPI && /(?:^|\.)(?:workers\.dev|pages\.dev)$/i.test(window.location.hostname || '');
+  }
+
   /* The same door online-order-watch.js uses, for the same reason: before the
      dictionary is up, the English is the honest answer. */
   /*
@@ -500,6 +505,7 @@
   var asking = false;
 
   function look() {
+    if (staticSupabaseMode()) { known = []; paint(); return; }
     if (asking) return;
     if (!window.PosnicPro || typeof PosnicPro.get !== 'function') return;
     asking = true;
@@ -558,6 +564,7 @@
   }
 
   function start() {
+    if (staticSupabaseMode()) return;
     if (timer) return;
     look();
     timer = setInterval(look, EVERY_MS);

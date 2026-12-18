@@ -57,8 +57,11 @@
         text('iv2-product-label', restaurant ? PosnicPro.i18n.t('lang_packaged_product', 'Packaged product') : PosnicPro.i18n.t('lang_retail_product', 'Retail product'));
     }
     var touched = new Set();
-    var bound = false, taxReady = false, taxLoading = false, busy = false, saved = false, attempted = false;
+    var bound = false, taxReady = false, taxLoading = false, taxLoadFailed = false, taxRequest = 0, busy = false, saved = false, attempted = false;
     function value(id) { return document.getElementById(id).value; }
+    function staticSupabaseMode() {
+        return !!(root.CloudstackStaticSupabaseMode && root.CloudstackStaticSupabaseMode.isActive());
+    }
     function selected(name) { var el = document.querySelector('#items_v2 input[name="' + name + '"]:checked'); return el ? el.value : ''; }
     function show(id, yes) { document.getElementById(id).hidden = !yes; }
     function text(id, message) { document.getElementById(id).textContent = message; }
@@ -81,6 +84,15 @@
         if (f.family || f.openPrice) {
             text('iv2-price-hint', f.family ? P.i18n.t('lang_item_price_variants', 'Each variant uses its own price and discount.') : P.i18n.t('lang_item_price_open', 'Customer price is entered at the sale.'));
             text('iv2-preview-price', f.family ? P.i18n.t('lang_variants_2', 'Variants') : P.i18n.t('lang_cashier_types_the_price', 'Cashier types the price')); return;
+        }
+        if (staticSupabaseMode()) {
+            var staticTax = taxReady && capabilities.tax ? Number(f.taxRate) || 0 : 0;
+            var staticBase = f.taxType === 'inclusive' ? params.price / (1 + staticTax / 100) : params.price;
+            var staticDiscount = params.discount_amount || staticBase * params.discount_percentage / 100;
+            var staticTotal = Math.max(0, staticBase - staticDiscount) * (1 + staticTax / 100);
+            text('iv2-preview-price', money(staticTotal));
+            text('iv2-price-hint', P.i18n.t('lang_item_pays_one', 'Customer pays for one: ') + money(staticTotal));
+            return;
         }
         text('iv2-preview-price', '—');
         text('iv2-price-hint', P.i18n.t('lang_item_price_calculating', 'Checking price…'));
@@ -107,6 +119,7 @@
         P.itemsV2Details.update(capabilities, selected('iv2-kind'));
         var f = fields(), a = assess(f), named = !!f.name.trim(), tracked = f.kind !== 'service' && f.stock === 'tracked';
         show('iv2-restaurant', capabilities.restaurant && f.kind !== 'service'); show('iv2-online', capabilities.online);
+        show('iv2-tax-field', capabilities.tax); document.getElementById('iv2-tax-type').hidden = !capabilities.tax;
         var copySource = value('iv2-copy-source');
         show('iv2-copy-notice', !!copySource && !saved);
         text('iv2-copy-notice', P.i18n.t('lang_iv2_copy_notice', 'Copy of {name}. This is a new, unsaved item. The original item will not change.').replace('{name}', copySource));
@@ -152,16 +165,52 @@
         if (!capabilities.tax) { taxReady = true; show('iv2-tax-error', false); return; }
         if (taxLoading) return;
         taxLoading = true; taxReady = false; show('iv2-tax-error', false);
+        if (staticSupabaseMode()) {
+            var storeTax = root.CloudstackStoreTaxSettings;
+            var defaults = storeTax ? storeTax.defaults() : { tax_system: 'none', apply_default_tax: false, default_tax_rate_id: null };
+            var staticRequest = ++taxRequest;
+            Promise.resolve(storeTax ? storeTax.load() : defaults).then(function (settings) {
+                if (staticRequest !== taxRequest) return;
+                P.local.set('tax_system', settings.tax_system || 'none');
+                P.local.set('default_tax_enable_disable', settings.apply_default_tax ? 'true' : 'false');
+                P.local.set('default_tax_id', settings.default_tax_rate_id || '');
+                capabilities.tax = settings.tax_system !== 'none';
+                capabilities.hsn = false;
+                var select = document.getElementById('iv2-tax');
+                select.replaceChildren(new Option('No tax', ''));
+                select.disabled = busy || saved;
+                taxLoading = false; taxReady = true; taxLoadFailed = false;
+                show('iv2-tax-error', false); show('iv2-tax-field', capabilities.tax);
+                document.getElementById('iv2-tax-type').hidden = !capabilities.tax;
+                render();
+            }).catch(function () { if (staticRequest === taxRequest) useNoTaxFallback(); });
+            return;
+        }
+        var request = ++taxRequest;
         P.get({ url: 'setting/getTaxAll', data: { tax_group: 'all' } }, function (r) {
+            if (request !== taxRequest) return;
             taxLoading = false;
-            if (!r || !Array.isArray(r.data)) { show('iv2-tax-error', true); return; }
+            if (!r || r.type === 'error' || !Array.isArray(r.data)) { useNoTaxFallback(); return; }
             var select = document.getElementById('iv2-tax'), previousTax = editing ? select.selectedOptions[0] && select.selectedOptions[0].cloneNode(true) : null; select.replaceChildren(new Option('No tax', ''));
             r.data.forEach(function (tax) { var option = new Option(tax.tax_name, tax.tax_id); option.dataset.name = tax.tax_name; option.dataset.rate = tax.tax_value; select.add(option); });
             var def = editing && previousTax ? previousTax.value : P.local.get('default_tax_id');
             if (editing && previousTax && !Array.from(select.options).some(function(o){return o.value===previousTax.value;})) select.add(previousTax);
             if (def && Array.from(select.options).some(function (o) { return o.value === String(def); })) select.value = def;
-            select.disabled = busy || saved; taxReady = true; render();
-        }, function () { taxLoading = false; show('iv2-tax-error', true); });
+            select.disabled = busy || saved; taxReady = true; taxLoadFailed = false; render();
+        }, function () { if (request === taxRequest) useNoTaxFallback(); });
+    }
+    function useNoTaxFallback() {
+        taxRequest++;
+        taxLoading = false; taxReady = true; taxLoadFailed = true;
+        capabilities.tax = false; capabilities.hsn = false;
+        P.local.set('tax_system', 'none');
+        P.local.set('default_tax_enable_disable', 'false');
+        P.local.set('default_tax_id', '');
+        var select = document.getElementById('iv2-tax');
+        select.replaceChildren(new Option('No tax', ''));
+        select.disabled = busy || saved;
+        show('iv2-tax-error', false);
+        render();
     }
     function reset() {
         busy = false; editing = false; savedItemId = null; savedBranch = null; existingItem = null; editBaseline = null; editSequence++;
@@ -189,7 +238,7 @@
         if (advancedError) { fail(advancedError.error, advancedError.field); return false; }
         var form = document.getElementById('iv2-form');
         if (!form.reportValidity()) return false;
-        if (!taxReady) { fail('Wait for tax settings to load, or choose Try again above.', 'iv2-tax-error'); return false; }
+        if (!taxReady) useNoTaxFallback();
         var data = Object.assign(payload(f), P.itemsV2Details.data());
         if (capabilities.restaurant && f.kind !== 'service') {
             data.diet = value('iv2-diet'); data.daypart_ids = checkedValues('iv2-periods');
@@ -293,7 +342,7 @@
         if (!bound) applyBusinessContext();
         if (capabilities.restaurant) loadRestaurantOptions();
         bind(); document.querySelectorAll('#items_v2 .iv2-currency').forEach(function (el) { el.textContent = P.local.get('currencySign') || ''; });
-        if (!taxReady) { document.getElementById('iv2-tax-type').value = P.local.get('tax_type') === 'exclusive' ? 'exclusive' : 'inclusive'; loadTax(); }
+        if (!taxReady || taxLoadFailed) { document.getElementById('iv2-tax-type').value = P.local.get('tax_type') === 'exclusive' ? 'exclusive' : 'inclusive'; loadTax(); }
         P.get({ url: 'categories/getCategoryAjaxList', data: 'query=' }, function (r) {
             var select = document.getElementById('iv2-category'), previous = select.value, previousOption = select.selectedOptions[0] && select.selectedOptions[0].cloneNode(true);
             select.replaceChildren(new Option('No category', ''));

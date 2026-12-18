@@ -65,9 +65,9 @@ function methodBody(source, name) {
 
 
 /** The dock in a page, with the shop answering whatever the test says. */
-function dockPage(orders, { onPost } = {}) {
+function dockPage(orders, { onPost, url = 'https://shop.example/dashboard.html' } = {}) {
   const dom = new JSDOM('<!doctype html><body></body>', {
-    url: 'https://shop.example/dashboard.html',
+    url,
     runScripts: 'outside-only',
   });
   const { window } = dom;
@@ -96,6 +96,21 @@ test('nothing waiting means no dock at all, not a dock saying zero', () => {
   const dock = document.getElementById('request-dock');
   assert.ok(dock, 'the dock was never built');
   assert.strictEqual(dock.hidden, true, 'an empty dock is sitting on every screen');
+  window.close();
+});
+
+test('static workers.dev pages do not request the missing online-order API', () => {
+  let requests = 0;
+  const dom = new JSDOM('<!doctype html><body></body>', {
+    url: 'https://pos.example.workers.dev/dashboard.html',
+    runScripts: 'outside-only',
+  });
+  const { window } = dom;
+  window.PosnicPro = { get: () => { requests += 1; } };
+  window.setInterval = () => { requests += 1; return 0; };
+  window.eval(DOCK);
+  window.document.dispatchEvent(new window.Event('DOMContentLoaded'));
+  assert.equal(requests, 0, 'static hosting must not poll or create a polling interval');
   window.close();
 });
 

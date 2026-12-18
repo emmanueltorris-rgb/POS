@@ -44,6 +44,11 @@
   var timer = 0;
   var asking = false;
 
+  function staticSupabaseMode() {
+    if (window.CloudstackStaticSupabaseMode) return window.CloudstackStaticSupabaseMode.isActive();
+    return !window.electronAPI && /(?:^|\.)(?:workers\.dev|pages\.dev)$/i.test(window.location.hostname || '');
+  }
+
   function t(key, fallback) {
     try {
       if (window.PosnicPro && PosnicPro.i18n && typeof PosnicPro.i18n.t === 'function') {
@@ -288,6 +293,7 @@
   }
 
   function look() {
+    if (staticSupabaseMode()) { badge(0); return; }
     if (asking) return;
     if (document.hidden) return;
     if (!window.PosnicPro || typeof PosnicPro.get !== 'function') return;
@@ -359,6 +365,7 @@
   }
 
   function start() {
+    if (staticSupabaseMode()) return;
     if (timer) return;
     look();
     timer = setInterval(look, EVERY_MS);

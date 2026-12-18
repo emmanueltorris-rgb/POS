@@ -162,6 +162,7 @@ PosnicPro.settings = {
         country = String(country || '');
         PosnicPro.settings.applyCountryFields(country, input.closest('.page_loader'));
         input.data('tax-country', country).removeData('tax-regex').removeAttr('minlength').attr('maxlength', 100);
+        if (window.CloudstackStaticSupabaseMode && window.CloudstackStaticSupabaseMode.isActive()) return;
         PosnicPro.get({ url: 'setting/taxProfile', data: { country: country } }, function (r) {
             var p = r && r.data;
             if (!p || !p.registration || input.data('tax-country') !== country) return;
@@ -177,10 +178,45 @@ PosnicPro.settings = {
      * carries what the shop chose inside it. Save writes ONLY the decision
      * keys through the tax settings group - the profile is never edited here.
      */
+    applyStoreTaxSettings: function (settings) {
+        var stored = Object.assign({ tax_system: 'none', apply_default_tax: false, default_tax_rate_id: null }, settings || {});
+        var d = {
+            tax_system: stored.tax_system, code: '_default', regime: stored.tax_system, country: '',
+            label: stored.tax_system === 'none' ? 'No consumption tax' : 'Tax',
+            components: { mode: 'single' }, decisions: { tax_regime: stored.tax_system }
+        };
+        PosnicPro.settings._taxSystem = d;
+        PosnicPro.local.set('tax_profile_code', d.code);
+        PosnicPro.local.set('default_tax_enable_disable', stored.apply_default_tax ? 'true' : 'false');
+        PosnicPro.local.set('default_tax_id', stored.default_tax_rate_id || '');
+        $('#tax_regime_override').val(stored.tax_system);
+        $('#default_tax_enable_disable').prop('checked', stored.apply_default_tax === true);
+        $('#tax_percentage').prop('disabled', stored.apply_default_tax !== true);
+        $('#tax_percentage').val(stored.default_tax_rate_id || '').trigger('change');
+        $('#india_gst_type').val('regular');
+        $('#india_turnover_above_5cr,#india_qrmp').prop('checked', false);
+        $('#us_resale_certificate').val('');
+        $('.hide_indian_gst,.indian-gstr').hide();
+        PosnicPro.settings.taxSystemRegimeChanged();
+        return d;
+    },
+    taxSystemFallback: function () {
+        return PosnicPro.settings.applyStoreTaxSettings({
+            tax_system: 'none', apply_default_tax: false, default_tax_rate_id: null
+        });
+    },
     taxSystemLoad: function () {
+        if (window.CloudstackStaticSupabaseMode && window.CloudstackStaticSupabaseMode.isActive()) {
+            var storeTax = window.CloudstackStoreTaxSettings;
+            var defaultTax = storeTax ? storeTax.defaults() : { tax_system: 'none', apply_default_tax: false, default_tax_rate_id: null };
+            Promise.resolve(storeTax ? storeTax.load() : defaultTax).then(function (settings) {
+                PosnicPro.settings.applyStoreTaxSettings(settings);
+            }).catch(function () { PosnicPro.settings.taxSystemFallback(); });
+            return;
+        }
         PosnicPro.get({ url: 'setting/taxProfile', data: {} }, function (r) {
             var d = r && r.data;
-            if (!d) { return; }
+            if (!d || r.type === 'error') { PosnicPro.settings.taxSystemFallback(); return; }
             PosnicPro.settings._taxSystem = d;
             /* One source of truth for every India-only surface: the resolved
                profile. Entering this section directly used to leave the
@@ -197,7 +233,7 @@ PosnicPro.settings = {
             $('#india_qrmp').prop('checked', dec.india_qrmp === true || dec.india_qrmp === 'true');
             $('#us_resale_certificate').val(dec.us_resale_certificate || '');
             PosnicPro.settings.taxSystemRegimeChanged();
-        }, function () { /* configuration card only - never disturb the page */ });
+        }, function () { PosnicPro.settings.taxSystemFallback(); });
     },
     taxSystemRegimeChanged: function () {
         var d = PosnicPro.settings._taxSystem || {};
@@ -224,6 +260,33 @@ PosnicPro.settings = {
         }
     },
     taxSystemSave: function (done) {
+        if (window.CloudstackStaticSupabaseMode && window.CloudstackStaticSupabaseMode.isActive()) {
+            var storeTax = window.CloudstackStoreTaxSettings;
+            var taxSystem = $('#tax_regime_override').val() || 'none';
+            var payload = {
+                tax_system: taxSystem,
+                apply_default_tax: taxSystem !== 'none' && $('#default_tax_enable_disable').is(':checked'),
+                default_tax_rate_id: taxSystem !== 'none' && $('#default_tax_enable_disable').is(':checked')
+                    ? ($('#tax_percentage').val() || null) : null
+            };
+            Promise.resolve(storeTax ? storeTax.save(payload) : { settings: { tax_system: 'none', apply_default_tax: false, default_tax_rate_id: null }, fallback: true })
+                .then(function (result) {
+                    if (!result || result.fallback) {
+                        PosnicPro.settings.taxSystemFallback();
+                        if (done) done({ fallback: true });
+                        else PosnicPro.alert('warning', 'Tax settings are unavailable. Using no consumption tax.');
+                        return;
+                    }
+                    PosnicPro.settings.applyStoreTaxSettings(result.settings);
+                    if (done) done({ supabase: true });
+                    else PosnicPro.alert('success', 'Tax settings saved');
+                }).catch(function () {
+                    PosnicPro.settings.taxSystemFallback();
+                    if (done) done({ fallback: true });
+                    else PosnicPro.alert('warning', 'Tax settings are unavailable. Using no consumption tax.');
+                });
+            return;
+        }
         var values = {
             tax_regime: $('#tax_regime_override').val() || null,
             india_gst_type: $('#india_gst_type').val(),
@@ -232,12 +295,14 @@ PosnicPro.settings = {
             us_resale_certificate: $.trim($('#us_resale_certificate').val())
         };
         PosnicPro.put({ url: 'settings/group/tax', data: JSON.stringify(values) }, function (r) {
-            if (r.type === 'success' && done) { done(); return; }
-            PosnicPro.alert(r.type || 'success', r.message || 'Tax system saved');
-            PosnicPro.settings.taxSystemLoad();
-        }, function (xhr) {
-            var resp = {}; try { resp = jQuery.parseJSON(xhr.responseText) || {}; } catch (e) { }
-            PosnicPro.alert('error', resp.message || 'Could not save the tax system');
+            if (r && r.type === 'success') { if (done) done(); return; }
+            PosnicPro.settings.taxSystemFallback();
+            if (done) { done({ fallback: true }); }
+            else { PosnicPro.alert('warning', 'Tax settings are unavailable. Using no consumption tax.'); }
+        }, function () {
+            PosnicPro.settings.taxSystemFallback();
+            if (done) { done({ fallback: true }); }
+            else { PosnicPro.alert('warning', 'Tax settings are unavailable. Using no consumption tax.'); }
         });
     },
     restoreCoreTab: function () {

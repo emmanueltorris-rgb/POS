@@ -8,10 +8,10 @@ const stylesheet = built
  ? read('frontend/public/' + dashboard.match(/href="(style\/dashboard\.[a-f0-9]+\.css)"/)[1])
  : read('frontend/static/style/css/modules/items-v2.css');
 const output = path.join(root, 'output/item-create-v2'); fs.mkdirSync(output, { recursive: true });
-const stub = `(function(){var nativeScrollIntoView=Element.prototype.scrollIntoView;Element.prototype.scrollIntoView=function(){nativeScrollIntoView.call(this,{behavior:'instant',block:'center'});};}());window.savedCalls=[];window.savedRequests=[];window.PosnicPro={
- local:{get:k=>({currencySign:'₹',tax_type:'inclusive',default_tax_id:'gst5'})[k]},
+const stub = `(function(){var nativeScrollIntoView=Element.prototype.scrollIntoView;Element.prototype.scrollIntoView=function(){nativeScrollIntoView.call(this,{behavior:'instant',block:'center'});};}());window.apiCalls=[];window.localValues={};window.savedCalls=[];window.savedRequests=[];window.PosnicPro={
+ local:{get:k=>window.localValues[k]||({currencySign:'₹',tax_type:'inclusive',default_tax_id:'gst5',country_setting:'India'})[k],set:(k,v)=>{window.localValues[k]=v;}},
  i18n:{t:(_key,fallback)=>fallback},HideSideBarModal(){},aclLoaded:()=>true,checkAccess:()=>true,
- get(p,ok,fail,last){if(typeof p==='string'){ok=fail;fail=last;p={url:p};}if(p.url==='items/getJSONhsncode')return ok({data:{hsn:[{value:'3304',description:'Soap and cosmetics',taxrate:'28%'}]}});if(p.url==='items/aiAvailability')return ok({data:{available:false}});if(p.url.includes('Unit'))return ok({suggestions:[{unit_id:'unit-kg',unit_name:'Kilogram',unit_value:'kg'}]});if(p.url.includes('Suppliers'))return ok({suggestions:[{id:'supplier-1',name:'Demo supplier'}]});if(p.url==='settings/group/channels')return ok({data:{values:{menu_dayparts:[{id:'lunch',name:'Lunch'}]}}});if(p.url==='setting/modifierGroups')return ok({data:[{id:'spice',name:'Spice level'}]});if(p.url.includes('Tax')){if(window.failTax)return fail();return ok({data:[{tax_id:'gst5',tax_name:'GST 5%',tax_value:5}]});}ok({suggestions:[{id:'food',name:'Food'}]});},
+ get(p,ok,fail,last){if(typeof p==='string'){ok=fail;fail=last;p={url:p};}window.apiCalls.push(p.url);if(p.url==='items/getJSONhsncode')return ok({data:{hsn:[{value:'3304',description:'Soap and cosmetics',taxrate:'28%'}]}});if(p.url==='items/aiAvailability')return ok({data:{available:false}});if(p.url.includes('Unit'))return ok({suggestions:[{unit_id:'unit-kg',unit_name:'Kilogram',unit_value:'kg'}]});if(p.url.includes('Suppliers'))return ok({suggestions:[{id:'supplier-1',name:'Demo supplier'}]});if(p.url==='settings/group/channels')return ok({data:{values:{menu_dayparts:[{id:'lunch',name:'Lunch'}]}}});if(p.url==='setting/modifierGroups')return ok({data:[{id:'spice',name:'Spice level'}]});if(p.url.includes('Tax')){if(window.failTax)return fail();return ok({data:[{tax_id:'gst5',tax_name:'GST 5%',tax_value:5}]});}ok({suggestions:[{id:'food',name:'Food'}]});},
  post(p,ok,fail){const d=JSON.parse(p.data);if(p.url==='items/uploadItemMultiImage'){if(window.failUpload)return fail();return ok({type:'success',data:d.items_image.map(p=>({name:'/uploads/item_images/'+p.name,size:p.size,cover:p.cover}))});}const base=d.tax_type==='inclusive'?d.price/(1+d.tax/100):d.price;const discount=d.discount_amount||base*d.discount_percentage/100;const total=Math.max(0,base-discount)*(1+d.tax/100);ok({type:'success',data:{total}});},
  request(p,ok,fail){window.savedCalls.push({url:p.url,method:p.method});window.savedRequests.push(JSON.parse(p.data));setTimeout(()=>{if(window.failSave)return fail({responseText:JSON.stringify({message:'Connection unavailable. Your entries are still here.'})});ok({type:'success',data:{id:'sample-item',itemid:JSON.parse(p.data).sku_id||'AUTO-1'}});},80);}
 };`;
@@ -63,9 +63,17 @@ fs.writeFileSync(path.join(output, 'preview.html'), html);
   await page.click('#iv2-success button');await page.type('#iv2-name','Sample product');
   for(const width of [1040,760,390]){await page.setViewport({width,height:900});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth), 'horizontal overflow '+width);}
   await page.screenshot({path:path.join(output,'mobile.png'),fullPage:true});
-  await page.setContent(html.replace('window.savedRequests=[];','window.failTax=true;window.savedRequests=[];'));
-  await page.type('#iv2-name','Tea');await page.type('#iv2-price','25');await page.click('[name="iv2-stock"][value="untracked"]');await page.click('#iv2-save');assert.equal(await page.evaluate(()=>savedRequests.length),0);
-  await page.evaluate(()=>window.failTax=false);await page.click('[data-iv2-action="retry"]');await page.click('#iv2-save');await page.waitForFunction(()=>!document.getElementById('iv2-success').hidden);
+    await page.setContent(html.replace('window.savedRequests=[];','window.failTax=true;window.savedRequests=[];'));
+    await page.type('#iv2-name','Tea');await page.type('#iv2-price','25');await page.click('[name="iv2-stock"][value="untracked"]');await page.click('#iv2-save');await page.waitForFunction(()=>!document.getElementById('iv2-success').hidden);
+    assert.equal(await page.$eval('#iv2-tax-error',el=>el.hidden),true,'an unavailable tax endpoint must not leave a blocking error');
+    assert.equal(await page.$eval('#iv2-tax-field',el=>el.hidden),true,'tax controls should use the disabled no-tax fallback');
+    assert.equal(await page.evaluate(()=>savedRequests[0].tax),0,'the fallback must save a no-tax item');
+    await page.setContent(html.replace('window.savedRequests=[];','window.CloudstackStaticSupabaseMode={isActive:()=>true};window.CloudstackStoreTaxSettings={defaults:()=>({tax_system:"none",apply_default_tax:false,default_tax_rate_id:null}),load:()=>Promise.resolve({tax_system:"none",apply_default_tax:false,default_tax_rate_id:null})};window.apiCalls=[];window.savedRequests=[];'));
+    await page.waitForFunction(()=>document.getElementById('iv2-tax-field').hidden);
+    await page.type('#iv2-name','Static item');await page.type('#iv2-price','25');await page.click('[name="iv2-stock"][value="untracked"]');await page.click('#iv2-save');await page.waitForFunction(()=>!document.getElementById('iv2-success').hidden);
+    assert.equal(await page.evaluate(()=>apiCalls.includes('setting/getTaxAll')),false,'static item creation must not call the missing tax API');
+    assert.equal(await page.evaluate(()=>savedRequests[0].tax),0,'the static fallback must create a no-tax item');
+    if (process.argv.includes('--static-tax-only')) return;
   await page.select('#preview-business','restaurant');
   assert.equal(await page.$eval('#iv2-title',el=>el.textContent),'Create dish');
   assert.equal(await page.$eval('[name="iv2-stock"][value="untracked"]',el=>el.checked),true);

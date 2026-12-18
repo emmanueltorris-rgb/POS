@@ -182,6 +182,8 @@
             "static/script/js/modules/js/suppliers.js",
             "static/script/js/modules/js/users.js",
             "static/script/js/core/supabase-auth.js",
+            "static/script/js/core/static-supabase-mode.js",
+            "static/script/js/core/store-tax-settings.js",
             "static/script/js/core/offline-recovery.js",
             "static/script/js/plugins/rangeslider/rangeslider.min.js",
             "static/script/js/plugins/colorpicker/jqColorPicker.min.js",
