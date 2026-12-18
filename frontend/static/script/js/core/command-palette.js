@@ -359,8 +359,9 @@
       if (!pane || !control || control.type === 'hidden' || control.type === 'password') continue;
       const hash = 'settings/' + pane.id.slice('v-pills-'.length);
       const page = list.get(hash);
+      const pageLink = [...links].find((link) => link.getAttribute('href') === '#/' + hash);
       const name = (label.querySelector('lang') || label).textContent.trim();
-      if (!page || !name) continue;
+      if (!page || !pageLink || !allowedLink(pageLink) || !name) continue;
       list.set(hash + '@' + control.id, {
         hash,
         control: control.id,

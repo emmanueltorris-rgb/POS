@@ -1,6 +1,58 @@
 function itemHsnAvailable() {
     return ['india', 'in', 'ind'].includes(String(PosnicPro.local.get('country_setting') || '').trim().toLowerCase());
 }
+function staticSupabaseItemsEnabled() {
+    return !!(window.CloudstackStaticSupabaseMode && window.CloudstackStaticSupabaseMode.isActive());
+}
+function loadStaticSupabaseItems(page, pageSize, success, failure) {
+    var auth = window.CloudstackSupabaseAuth;
+    if (!auth || typeof auth.client !== 'function') { failure(); return; }
+    var filters = PosnicPro.listFilter.state('items');
+    auth.client().then(function (supabase) {
+        var query = supabase.from('items')
+            .select('id,name,item_type,selling_price,track_stock,opening_stock,tax_rate_id', { count: 'exact' });
+        var search = String(filters.search || '').trim();
+        if (filters.pickedId) query = query.eq('id', filters.pickedId);
+        else if (search && (!filters.field || filters.field === 'all' || filters.field === 'name')) {
+            if (filters.exact || filters._picked) query = query.ilike('name', search);
+            else search.split(/\s+/).filter(Boolean).forEach(function (token) {
+                query = query.ilike('name', '%' + token.replace(/[\\%_]/g, '\\$&') + '%');
+            });
+        }
+        var extra = filters.extra || {};
+        [['selling_price', 'selling_price'], ['available_quantity', 'opening_stock']].forEach(function (pair) {
+            var range = extra[pair[0]];
+            if (!range) return;
+            if (range.$gte != null) query = query.gte(pair[1], range.$gte);
+            if (range.$lte != null) query = query.lte(pair[1], range.$lte);
+        });
+        /* This table has no per-item low-stock threshold, so do not invent one. */
+        if (extra.stockLevel === 'out') query = query.eq('track_stock', true).lte('opening_stock', 0);
+        else if (extra.stockLevel === 'in') query = query.eq('track_stock', true).gt('opening_stock', 0);
+        var sort = PosnicPro.listSort.value('items');
+        var order = sort === 'price_desc' ? ['selling_price', false]
+            : sort === 'price_asc' ? ['selling_price', true]
+            : sort === 'stock_desc' ? ['opening_stock', false]
+            : sort === 'stock_asc' ? ['opening_stock', true]
+            : ['name', true];
+        return query.order(order[0], { ascending: order[1] })
+            .range((page - 1) * pageSize, page * pageSize - 1);
+    }).then(function (result) {
+        if (!result) return;
+        if (result.error) throw result.error;
+        var rows = (result.data || []).map(function (row) {
+            return Object.assign({}, row, {
+                _id: row.id,
+                itemid: row.sku_id || '',
+                available_quantity: row.opening_stock,
+                track_inventory: row.track_stock,
+                tax_id: row.tax_rate_id,
+                tax: 0
+            });
+        });
+        success({ data: { list: rows, total: result.count == null ? rows.length : result.count } });
+    }).catch(failure);
+}
 PosnicPro.items = {
     itemStatus: '',
     imageParams: [],
@@ -632,7 +684,7 @@ PosnicPro.items = {
         if (page) { self._page = page; }
         var filters = PosnicPro.listFilter.legacyFilters('items', { dateKey: 'created_date' });
         var esc = function (t) { return $('<span>').text(t == null ? '' : t).html(); };
-        PosnicPro.listFilter.request('items', {
+        var listRequest = {
             url: 'items',
             data: (function () {
                 var d = { include_summary:'true', page: self._page, limit: self.PAGE_SIZE, filters: JSON.stringify(filters) };
@@ -640,7 +692,8 @@ PosnicPro.items = {
                 if (sv) { d.sort = sv; }
                 return d;
             }())
-        }, function (response) {
+        };
+        var onItemsLoaded = function (response) {
             var data = (response && response.data) || {};
             var list = data.list || [];
             var stats = data.summary;
@@ -712,9 +765,12 @@ PosnicPro.items = {
             html += '</tbody></table></div>';
             $('#items_list_rows').html(html);
             self.renderPager(Number(data.total) || list.length);
-        }, function () {
+        };
+        var onItemsFailed = function () {
             $('#items_list_rows').html('<div class="text-center text-muted p-t-20 p-b-20"><lang class="lang_could_not_load_items_try_again">Could not load items - try again.</lang></div>');
-        });
+        };
+        if (staticSupabaseItemsEnabled()) loadStaticSupabaseItems(self._page, self.PAGE_SIZE, onItemsLoaded, onItemsFailed);
+        else PosnicPro.listFilter.request('items', listRequest, onItemsLoaded, onItemsFailed);
     },
     renderPager: function (total) {
         var self = PosnicPro.items;

@@ -62,6 +62,23 @@
     function staticSupabaseMode() {
         return !!(root.CloudstackStaticSupabaseMode && root.CloudstackStaticSupabaseMode.isActive());
     }
+    function insertStaticItem(form, assessment) {
+        var auth = root.CloudstackSupabaseAuth;
+        if (!auth || typeof auth.client !== 'function') return Promise.reject(new Error('Supabase is unavailable.'));
+        return auth.client().then(function (supabase) {
+            return supabase.from('items').insert({
+                name: form.name.trim(),
+                item_type: form.kind,
+                selling_price: assessment.price,
+                track_stock: assessment.tracked,
+                opening_stock: assessment.quantity,
+                tax_rate_id: form.taxId || null
+            }).select().single();
+        }).then(function (result) {
+            if (result.error) throw result.error;
+            return result.data;
+        });
+    }
     function selected(name) { var el = document.querySelector('#items_v2 input[name="' + name + '"]:checked'); return el ? el.value : ''; }
     function show(id, yes) { document.getElementById(id).hidden = !yes; }
     function text(id, message) { document.getElementById(id).textContent = message; }
@@ -239,6 +256,7 @@
         var form = document.getElementById('iv2-form');
         if (!form.reportValidity()) return false;
         if (!taxReady) useNoTaxFallback();
+        if (staticSupabaseMode() && f.family) { fail('Variant families are not available in this Supabase item form yet.'); return false; }
         var data = Object.assign(payload(f), P.itemsV2Details.data());
         if (capabilities.restaurant && f.kind !== 'service') {
             data.diet = value('iv2-diet'); data.daypart_ids = checkedValues('iv2-periods');
@@ -248,7 +266,7 @@
         busy = true; show('iv2-error', false); document.getElementById('iv2-fields').disabled = true;
         document.getElementById('iv2-save').disabled = true; text('iv2-save', 'Saving…');
         function unlock() { busy = false; document.getElementById('iv2-fields').disabled = false; document.getElementById('iv2-save').disabled = false; text('iv2-save', 'Save item →'); render(); }
-        P.itemsV2Details.upload().then(function(){
+        (staticSupabaseMode() ? Promise.resolve() : P.itemsV2Details.upload()).then(function(){
         Object.assign(data, P.itemsV2Details.data());
         var requestData = Object.assign({}, data);
         if (editing && existingItem && editBaseline) {
@@ -261,7 +279,7 @@
             ['_id','id','branch_id','branch_access','license','created_date','updated_date'].forEach(function(k){delete requestData[k];});
         }
         if (editing) delete requestData.available_quantity;
-        P.request({ url: editing ? 'items/' + encodeURIComponent(savedItemId) + '/details' : f.family ? 'items/createFamily' : 'items', method: editing ? 'PUT' : 'POST', data: JSON.stringify(f.family ? P.itemsV2Details.family(requestData) : requestData) }, function (r) {
+        function onSaved(r) {
             unlock();
             if (!r || r.type !== 'success') { fail(r && r.message || 'Couldn’t save. Your entries are still here.'); return; }
             saved = true; document.getElementById('iv2-fields').disabled = true; document.getElementById('iv2-save').disabled = true; text('iv2-save', 'Saved');
@@ -275,11 +293,19 @@
             document.getElementById('iv2-copy-source').value = '';
             show('iv2-copy-notice', false);
             P.itemsV2Workspace.saved(data, id, a, f.family);
-        }, function (xhr) {
+        }
+        function onSaveFailed(xhr) {
             unlock(); var message = 'Couldn’t confirm the save. Check your item list before trying again.';
-            try { message = JSON.parse(xhr.responseText).message || message; } catch (_) { /* preserve the form */ }
+            try { message = (xhr && xhr.message) || JSON.parse(xhr.responseText).message || message; } catch (_) { /* preserve the form */ }
             fail(message);
-        });
+        }
+        if (staticSupabaseMode() && !editing) {
+            insertStaticItem(f, a).then(function (row) {
+                onSaved({ type: 'success', data: Object.assign({}, row, { track_inventory: row.track_stock }) });
+            }).catch(onSaveFailed);
+        } else {
+            P.request({ url: editing ? 'items/' + encodeURIComponent(savedItemId) + '/details' : f.family ? 'items/createFamily' : 'items', method: editing ? 'PUT' : 'POST', data: JSON.stringify(f.family ? P.itemsV2Details.family(requestData) : requestData) }, onSaved, onSaveFailed);
+        }
         }).catch(function(error){unlock();fail(error.message);});
         return false;
     }

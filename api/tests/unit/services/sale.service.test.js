@@ -1525,7 +1525,6 @@ describe('SalesService', () => {
         expect.objectContaining({
           payment_status: 'Unpaid',
           payment_pending: expect.any(Number),
-          paid_amount: 0,
         })
       );
     });

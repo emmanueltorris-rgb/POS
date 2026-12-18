@@ -78,9 +78,18 @@ test('header search resolves action wording, settings and role changes through t
     w.PosnicPro.palette.close();
   }
   assert.ok(matches('measurement id').some((r) => /Measurement id/i.test(r.textContent)));
+  const mpesaSetting = matches('M-Pesa callback URL');
+  assert.equal(mpesaSetting.length, 1);
+  assert.match(mpesaSetting[0].textContent, /Callback URL/i);
+  mpesaSetting[0].click();
+  assert.equal(routes.at(-1), 'settings/integrations');
   w.PosnicPro.palette.close();
   w.PosnicPro.userACL.sales.write = false;
   assert.equal(matches('new sales').length, 0);
+  w.PosnicPro.palette.close();
+  w.PosnicPro.userACL.branch.write = false;
+  const restrictedMpesa = matches('M-Pesa callback URL');
+  assert.equal(restrictedMpesa.length, 0, restrictedMpesa.map((row) => row.textContent).join(', '));
   dom.window.close();
 });
 test('Assist links names to permitted POS pages while preserving the exact reply text', () => {

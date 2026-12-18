@@ -120,6 +120,30 @@ describe('M-Pesa payment service', () => {
     expect(view).not.toHaveProperty('consumerKey');
   });
 
+  test('defaults M-Pesa off and preserves its saved opt-in on partial updates', async () => {
+    const branchId = new ObjectId();
+    const licenseId = new ObjectId();
+    const db = makeDb({ branches: [{ _id: branchId, license: licenseId }] });
+    const req = request(db, branchId, licenseId);
+
+    expect(await mpesa.saveSettings(req, {})).toMatchObject({ enabled: false });
+    const enabled = await mpesa.saveSettings(req, {
+      enabled: true,
+      environment: 'sandbox',
+      shortcodeType: 'paybill',
+      businessShortcode: '174379',
+      consumerKey: 'consumer-key',
+      consumerSecret: 'consumer-secret',
+      passkey: 'test-passkey',
+      callbackUrl: 'https://pos.example.com/api/mpesa/callback',
+    });
+    expect(enabled).toMatchObject({ enabled: true });
+    expect(await mpesa.saveSettings(req, { environment: 'production' })).toMatchObject({
+      enabled: true,
+      environment: 'production',
+    });
+  });
+
   test('encrypts credentials, starts one STK request and settles only after verified callback', async () => {
     const branchId = new ObjectId();
     const licenseId = new ObjectId();
@@ -131,7 +155,7 @@ describe('M-Pesa payment service', () => {
       branch_id: branchId,
       sale_process: 'Add',
       payment_status: 'Unpaid',
-      payment_pending: 125.49,
+      payment_pending: 125,
       payment_mode: 'M-Pesa',
       multi_payment: { 'M-Pesa': 125 },
       customer_phone: '0712345678',
@@ -154,6 +178,7 @@ describe('M-Pesa payment service', () => {
     expect(savedConfig.consumer_key).toMatch(/^enc:v1:/);
     expect(savedConfig.consumer_secret).toMatch(/^enc:v1:/);
     expect(savedConfig.passkey).toMatch(/^enc:v1:/);
+    expect(savedConfig.provider_config).toBeUndefined();
     expect(config).not.toHaveProperty('consumerKey');
     expect(config.consumerKeyConfigured).toBe(true);
 
@@ -170,6 +195,9 @@ describe('M-Pesa payment service', () => {
 
     const started = await mpesa.startStkPush(req, { saleId: saleId.toString() });
     expect(started.state).toBe('pending');
+    expect(db.rows.get('mpesa_transactions')[0].provider_config.consumer_secret).toMatch(
+      /^enc:v1:/
+    );
     expect(axios.post.mock.calls[0][0]).toBe(
       'https://sandbox.safaricom.co.ke/mpesa/stkpush/v1/processrequest'
     );
@@ -181,6 +209,7 @@ describe('M-Pesa payment service', () => {
       TransactionType: 'CustomerPayBillOnline',
     });
 
+    await mpesa.saveSettings(req, { environment: 'production' });
     await mpesa.receiveCallback({
       db,
       body: {
@@ -204,11 +233,51 @@ describe('M-Pesa payment service', () => {
     expect(sale).toMatchObject({
       payment_status: 'Paid',
       payment_pending: 0,
+      paid_amount: 125,
+      balance: 0,
       payment_mode: 'M-Pesa',
       mpesa_receipt: 'QJK1234567',
-      mpesa_rounding_adjustment: -0.49,
     });
     expect(db.rows.get('mpesa_transactions')[0].state).toBe('settled');
+    expect(axios.post.mock.calls[1][0]).toBe(
+      'https://sandbox.safaricom.co.ke/mpesa/stkpushquery/v1/query'
+    );
+  });
+
+  test('does not round a fractional sale balance into an M-Pesa charge', async () => {
+    const branchId = new ObjectId();
+    const licenseId = new ObjectId();
+    const saleId = new ObjectId();
+    const branch = { _id: branchId, license: licenseId, currency: 'KES' };
+    const sale = {
+      _id: saleId,
+      license: licenseId,
+      branch_id: branchId,
+      sale_process: 'Add',
+      payment_status: 'Unpaid',
+      payment_pending: 125.49,
+      payment_mode: 'M-Pesa',
+      multi_payment: { 'M-Pesa': 125.49 },
+      customer_phone: '0712345678',
+    };
+    const db = makeDb({ branches: [branch], sales: [sale] });
+    const req = request(db, branchId, licenseId);
+    await mpesa.saveSettings(req, {
+      enabled: true,
+      environment: 'sandbox',
+      shortcodeType: 'paybill',
+      businessShortcode: '174379',
+      consumerKey: 'consumer-key',
+      consumerSecret: 'consumer-secret',
+      passkey: 'test-passkey',
+      callbackUrl: 'https://pos.example.com/api/mpesa/callback',
+    });
+
+    await expect(mpesa.startStkPush(req, { saleId: saleId.toString() })).rejects.toMatchObject({
+      status: 422,
+      message: 'M-Pesa requires a positive whole-number KES balance.',
+    });
+    expect(db.rows.get('mpesa_transactions')).toEqual([]);
   });
 
   test('rejects callback metadata that does not match the saved payment request', async () => {
@@ -227,9 +296,18 @@ describe('M-Pesa payment service', () => {
           phone: '254712345678',
           checkout_request_id: 'checkout_1',
           merchant_request_id: 'merchant_1',
+          provider_config: {
+            environment: 'sandbox',
+            business_shortcode: '174379',
+            consumer_key: 'consumer-key',
+            consumer_secret: 'consumer-secret',
+            passkey: 'test-passkey',
+          },
         },
       ],
     });
+    axios.get.mockResolvedValue({ data: { access_token: 'test-token' } });
+    axios.post.mockResolvedValue({ data: { ResponseCode: '0', ResultCode: '0' } });
     await mpesa.receiveCallback({
       db,
       body: {
@@ -250,6 +328,87 @@ describe('M-Pesa payment service', () => {
       },
     });
     expect(db.rows.get('mpesa_transactions')[0].state).toBe('review_required');
+  });
+
+  test('does not trust an unverified failure callback to release an active sale', async () => {
+    const branchId = new ObjectId();
+    const licenseId = new ObjectId();
+    const activeSaleId = new ObjectId().toString();
+    const transaction = {
+      _id: new ObjectId(),
+      license: licenseId,
+      branch_id: branchId,
+      sale_id: new ObjectId(),
+      active_sale_id: activeSaleId,
+      state: 'pending',
+      amount: 125,
+      phone: '254712345678',
+      checkout_request_id: 'checkout_failure',
+      merchant_request_id: 'merchant_failure',
+      provider_config: {
+        environment: 'sandbox',
+        business_shortcode: '174379',
+        consumer_key: 'consumer-key',
+        consumer_secret: 'consumer-secret',
+        passkey: 'test-passkey',
+      },
+    };
+    const db = makeDb({ mpesa_transactions: [transaction] });
+    axios.get.mockResolvedValue({ data: { access_token: 'test-token' } });
+    axios.post.mockResolvedValue({ data: { ResponseCode: '0', ResultCode: '0' } });
+
+    await mpesa.receiveCallback({
+      db,
+      body: {
+        Body: {
+          stkCallback: {
+            CheckoutRequestID: 'checkout_failure',
+            MerchantRequestID: 'merchant_failure',
+            ResultCode: 1032,
+          },
+        },
+      },
+    });
+
+    expect(transaction).toMatchObject({ state: 'pending', active_sale_id: activeSaleId });
+  });
+
+  test('can check an in-flight payment after the branch configuration changes', async () => {
+    const branchId = new ObjectId();
+    const licenseId = new ObjectId();
+    const transactionId = new ObjectId();
+    const transaction = {
+      _id: transactionId,
+      license: licenseId,
+      branch_id: branchId,
+      sale_id: new ObjectId(),
+      active_sale_id: new ObjectId().toString(),
+      state: 'pending',
+      amount: 125,
+      phone: '254712345678',
+      checkout_request_id: 'checkout_status',
+      provider_config: {
+        environment: 'sandbox',
+        business_shortcode: '174379',
+        consumer_key: 'consumer-key',
+        consumer_secret: 'consumer-secret',
+        passkey: 'test-passkey',
+      },
+    };
+    const db = makeDb({
+      branches: [{ _id: branchId, license: licenseId }],
+      mpesa_transactions: [transaction],
+    });
+    const req = request(db, branchId, licenseId);
+    axios.get.mockResolvedValue({ data: { access_token: 'test-token' } });
+    axios.post.mockResolvedValue({ data: { ResponseCode: '0', ResultCode: '0' } });
+
+    await expect(mpesa.paymentStatus(req, transactionId.toString())).resolves.toMatchObject({
+      state: 'awaiting_callback',
+    });
+    expect(axios.post.mock.calls[0][0]).toBe(
+      'https://sandbox.safaricom.co.ke/mpesa/stkpushquery/v1/query'
+    );
   });
 
   test('refuses settings access without branch or sales write permission', async () => {

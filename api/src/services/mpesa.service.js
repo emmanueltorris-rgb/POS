@@ -212,14 +212,18 @@ async function saveSettings(req, input) {
   const scope = await tenant(req);
   const collection = req.db.collection(CONFIGS);
   const existing = await getConfig(req.db, scope);
+  if (input.enabled !== undefined && typeof input.enabled !== 'boolean') {
+    fail('M-Pesa enabled must be true or false.');
+  }
   const value = (key, previous, secret = false) => {
     const raw = input[key];
     if (raw === undefined || raw === null || String(raw).trim() === '') return previous;
+    if (typeof raw !== 'string') fail(`M-Pesa ${key} must be text.`);
     const text = String(raw).trim();
     return secret ? encryptField(text) : text;
   };
   const config = {
-    enabled: input.enabled === true,
+    enabled: input.enabled === undefined ? existing?.enabled === true : input.enabled,
     environment: input.environment ?? existing?.environment ?? 'sandbox',
     shortcodeType: input.shortcodeType ?? existing?.shortcode_type ?? 'paybill',
     businessShortcode: input.businessShortcode ?? existing?.business_shortcode ?? '',
@@ -322,10 +326,10 @@ async function startStkPush(req, input) {
     fail('M-Pesa payments require the branch currency to be KES.', 422);
   }
   const salePendingAmount = Number(sale.payment_pending);
-  const amount = Math.round(salePendingAmount);
-  if (!Number.isFinite(salePendingAmount) || !Number.isSafeInteger(amount) || amount <= 0) {
-    fail('M-Pesa requires a positive KES balance that rounds to at least one shilling.', 422);
+  if (!Number.isSafeInteger(salePendingAmount) || salePendingAmount <= 0) {
+    fail('M-Pesa requires a positive whole-number KES balance.', 422);
   }
+  const amount = salePendingAmount;
   const phone = normalizePhone(sale.customer_phone);
   if (!phone) fail('Enter a valid Kenyan customer phone number before saving the sale.', 422);
 
@@ -364,6 +368,13 @@ async function startStkPush(req, input) {
     sale_pending_amount: salePendingAmount,
     phone,
     environment: config.environment,
+    provider_config: {
+      environment: config.environment,
+      business_shortcode: config.business_shortcode,
+      consumer_key: encryptField(cfg.consumerKey),
+      consumer_secret: encryptField(cfg.consumerSecret),
+      passkey: encryptField(cfg.passkey),
+    },
     created_at: now,
     updated_at: now,
   };
@@ -500,7 +511,8 @@ async function settleVerifiedTransaction(db, transaction, config, providerResult
     currencyPolicy(branch).currencyCode === 'KES' &&
     sale.payment_status === 'Unpaid' &&
     mpesaOnlySale(sale) &&
-    Math.round(Number(sale.payment_pending)) === transaction.amount;
+    Number(sale.payment_pending) === transaction.sale_pending_amount &&
+    transaction.sale_pending_amount === transaction.amount;
   if (!valid) {
     await db
       .collection(TRANSACTIONS)
@@ -525,9 +537,6 @@ async function settleVerifiedTransaction(db, transaction, config, providerResult
         payment_pending: 0,
         paid_amount: transaction.amount,
         balance: 0,
-        mpesa_rounding_adjustment: Number(
-          (transaction.amount - Number(sale.payment_pending)).toFixed(2)
-        ),
         payment_mode: 'M-Pesa',
         multi_payment: { 'M-Pesa': transaction.amount },
         mpesa_receipt: transaction.receipt_number,
@@ -578,14 +587,17 @@ async function settleVerifiedTransaction(db, transaction, config, providerResult
 }
 
 async function queryProvider(config, transaction) {
-  const token = await accessToken(config);
+  const providerConfig = transaction.provider_config || config;
+  const token = await accessToken(providerConfig);
   const stamp = timestamp();
-  const { passkey } = credentials(config);
-  const password = Buffer.from(`${config.business_shortcode}${passkey}${stamp}`).toString('base64');
+  const { passkey } = credentials(providerConfig);
+  const password = Buffer.from(`${providerConfig.business_shortcode}${passkey}${stamp}`).toString(
+    'base64'
+  );
   const response = await axios.post(
-    `${apiOrigin(config.environment)}/mpesa/stkpushquery/v1/query`,
+    `${apiOrigin(providerConfig.environment)}/mpesa/stkpushquery/v1/query`,
     {
-      BusinessShortCode: config.business_shortcode,
+      BusinessShortCode: providerConfig.business_shortcode,
       Password: password,
       Timestamp: stamp,
       CheckoutRequestID: transaction.checkout_request_id,
@@ -664,16 +676,44 @@ async function receiveCallback(req) {
     fail('M-Pesa callback did not match the payment request.', 400);
   }
 
-  if (String(callback.ResultCode) !== '0') {
-    await transactions.updateOne(
-      { _id: transaction._id, state: { $in: ACTIVE_STATES } },
-      {
-        $set: { state: 'failed', updated_at: new Date() },
-        $unset: { active_sale_id: '' },
-      }
-    );
+  const config = await req.db.collection(CONFIGS).findOne({
+    license: transaction.license,
+    branch_id: transaction.branch_id,
+  });
+  const providerConfig = config || transaction.provider_config;
+  if (!providerConfig) fail('M-Pesa configuration is unavailable for this payment.', 503);
+
+  let providerResult;
+  try {
+    providerResult = await queryProvider(providerConfig, transaction);
+  } catch {
+    console.error('[mpesa] Safaricom callback verification failed.');
     return { accepted: true };
   }
+  if (String(providerResult.ResponseCode) !== '0' || providerResult.ResultCode === undefined) {
+    return { accepted: true };
+  }
+
+  const callbackSucceeded = String(callback.ResultCode) === '0';
+  const providerSucceeded = String(providerResult.ResultCode) === '0';
+  if (!providerSucceeded) {
+    if (callbackSucceeded) {
+      await transactions.updateOne(
+        { _id: transaction._id, state: { $in: ACTIVE_STATES } },
+        { $set: { state: 'review_required', updated_at: new Date() } }
+      );
+    } else {
+      await transactions.updateOne(
+        { _id: transaction._id, state: { $in: ACTIVE_STATES } },
+        {
+          $set: { state: 'failed', updated_at: new Date() },
+          $unset: { active_sale_id: '' },
+        }
+      );
+    }
+    return { accepted: true };
+  }
+  if (!callbackSucceeded) return { accepted: true };
 
   const items = callbackItems(req.body);
   const phone = normalizePhone(items?.PhoneNumber);
@@ -703,11 +743,7 @@ async function receiveCallback(req) {
     }
   );
   transaction = await transactions.findOne({ _id: transaction._id });
-  const config = await req.db.collection(CONFIGS).findOne({
-    license: transaction.license,
-    branch_id: transaction.branch_id,
-  });
-  if (config) await refreshTransaction(req.db, transaction, config);
+  await settleVerifiedTransaction(req.db, transaction, providerConfig, providerResult);
   return { accepted: true };
 }
 
@@ -722,7 +758,7 @@ async function paymentStatus(req, transactionId) {
     branch_id: scope.branchId,
   });
   if (!transaction) fail('M-Pesa transaction not found for this branch.', 404);
-  const config = await getConfig(req.db, scope);
+  const config = (await getConfig(req.db, scope)) || transaction.provider_config;
   if (config) transaction = await refreshTransaction(req.db, transaction, config);
   return {
     transactionId: transaction._id.toString(),

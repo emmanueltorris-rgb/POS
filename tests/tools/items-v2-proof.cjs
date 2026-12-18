@@ -8,7 +8,7 @@ const stylesheet = built
  ? read('frontend/public/' + dashboard.match(/href="(style\/dashboard\.[a-f0-9]+\.css)"/)[1])
  : read('frontend/static/style/css/modules/items-v2.css');
 const output = path.join(root, 'output/item-create-v2'); fs.mkdirSync(output, { recursive: true });
-const stub = `(function(){var nativeScrollIntoView=Element.prototype.scrollIntoView;Element.prototype.scrollIntoView=function(){nativeScrollIntoView.call(this,{behavior:'instant',block:'center'});};}());window.apiCalls=[];window.localValues={};window.savedCalls=[];window.savedRequests=[];window.PosnicPro={
+const stub = `(function(){var nativeScrollIntoView=Element.prototype.scrollIntoView;Element.prototype.scrollIntoView=function(){nativeScrollIntoView.call(this,{behavior:'instant',block:'center'});};}());window.CloudstackStaticSupabaseMode=undefined;window.CloudstackStoreTaxSettings=undefined;window.apiCalls=[];window.localValues={};window.savedCalls=[];window.savedRequests=[];window.supabaseWrites=[];window.CloudstackSupabaseAuth={client:()=>Promise.resolve({from:table=>({insert:row=>{window.supabaseWrites.push({table,row});return {select:()=>({single:()=>Promise.resolve({data:Object.assign({id:'static-item'},row),error:null})})}}})})};window.PosnicPro={
  local:{get:k=>window.localValues[k]||({currencySign:'₹',tax_type:'inclusive',default_tax_id:'gst5',country_setting:'India'})[k],set:(k,v)=>{window.localValues[k]=v;}},
  i18n:{t:(_key,fallback)=>fallback},HideSideBarModal(){},aclLoaded:()=>true,checkAccess:()=>true,
  get(p,ok,fail,last){if(typeof p==='string'){ok=fail;fail=last;p={url:p};}window.apiCalls.push(p.url);if(p.url==='items/getJSONhsncode')return ok({data:{hsn:[{value:'3304',description:'Soap and cosmetics',taxrate:'28%'}]}});if(p.url==='items/aiAvailability')return ok({data:{available:false}});if(p.url.includes('Unit'))return ok({suggestions:[{unit_id:'unit-kg',unit_name:'Kilogram',unit_value:'kg'}]});if(p.url.includes('Suppliers'))return ok({suggestions:[{id:'supplier-1',name:'Demo supplier'}]});if(p.url==='settings/group/channels')return ok({data:{values:{menu_dayparts:[{id:'lunch',name:'Lunch'}]}}});if(p.url==='setting/modifierGroups')return ok({data:[{id:'spice',name:'Spice level'}]});if(p.url.includes('Tax')){if(window.failTax)return fail();return ok({data:[{tax_id:'gst5',tax_name:'GST 5%',tax_value:5}]});}ok({suggestions:[{id:'food',name:'Food'}]});},
@@ -72,8 +72,10 @@ fs.writeFileSync(path.join(output, 'preview.html'), html);
     await page.waitForFunction(()=>document.getElementById('iv2-tax-field').hidden);
     await page.type('#iv2-name','Static item');await page.type('#iv2-price','25');await page.click('[name="iv2-stock"][value="untracked"]');await page.click('#iv2-save');await page.waitForFunction(()=>!document.getElementById('iv2-success').hidden);
     assert.equal(await page.evaluate(()=>apiCalls.includes('setting/getTaxAll')),false,'static item creation must not call the missing tax API');
-    assert.equal(await page.evaluate(()=>savedRequests[0].tax),0,'the static fallback must create a no-tax item');
+    assert.deepEqual(await page.evaluate(()=>supabaseWrites[0]),{table:'items',row:{name:'Static item',item_type:'product',selling_price:25,track_stock:false,opening_stock:0,tax_rate_id:null}},'static creation must insert the mapped item fields into Supabase');
+    assert.equal(await page.evaluate(()=>savedCalls.length),0,'static item creation must not call the legacy save endpoint');
     if (process.argv.includes('--static-tax-only')) return;
+  await page.setContent(html);
   await page.select('#preview-business','restaurant');
   assert.equal(await page.$eval('#iv2-title',el=>el.textContent),'Create dish');
   assert.equal(await page.$eval('[name="iv2-stock"][value="untracked"]',el=>el.checked),true);
