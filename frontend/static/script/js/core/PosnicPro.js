@@ -1596,6 +1596,8 @@ PosnicPro = {
         DEBOUNCE_MS: 1500,
         connected: false,
         start: function () {
+            if ((window.CloudstackStaticSupabaseMode && window.CloudstackStaticSupabaseMode.isActive())
+                || (!window.electronAPI && /(?:^|\.)(?:workers\.dev|pages\.dev)$/i.test(window.location.hostname || ''))) return;
             if (PosnicPro.realtime._source || typeof EventSource === 'undefined') return;
             try {
                 var es = new EventSource(((typeof API_URL === 'string' && API_URL) || '/').replace(/\/?$/, '/') + 'events');

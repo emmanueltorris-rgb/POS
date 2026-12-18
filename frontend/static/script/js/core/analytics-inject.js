@@ -12,6 +12,8 @@
  */
 (function () {
     'use strict';
+    if ((window.CloudstackStaticSupabaseMode && window.CloudstackStaticSupabaseMode.isActive())
+        || /(?:^|\.)(?:workers\.dev|pages\.dev)$/i.test(window.location.hostname || '')) return;
     try {
         var x = new XMLHttpRequest();
         x.open('GET', ((typeof API_URL === 'string' && API_URL) || '/') .replace(/\/?$/, '/') + 'runtime-info', true);

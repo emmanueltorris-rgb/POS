@@ -102,6 +102,11 @@
 
     if (typeof window !== 'undefined') {
         window.PosnicSignupLink = api;
+        if ((window.CloudstackStaticSupabaseMode && window.CloudstackStaticSupabaseMode.isActive())
+            || /(?:^|\.)(?:workers\.dev|pages\.dev)$/i.test(window.location.hostname || '')) {
+            if (typeof module !== 'undefined' && module.exports) module.exports = api;
+            return;
+        }
         /* Applied once the runtime is known. Failing to reach runtime-info
            leaves the links exactly as authored - unattributed, but working. */
         try {

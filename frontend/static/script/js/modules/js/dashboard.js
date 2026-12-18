@@ -713,6 +713,8 @@ function posnicLanguageStyling(code) {
 (function showAccountLink() {
     var item = document.getElementById('posnic_account_item');
     if (!item || typeof fetch !== 'function') return;
+    if ((window.CloudstackStaticSupabaseMode && window.CloudstackStaticSupabaseMode.isActive())
+        || /(?:^|\.)(?:workers\.dev|pages\.dev)$/i.test(window.location.hostname || '')) return;
     if (PosnicPro.local.get('usertype') !== 'super_admin') return;
 
     /*

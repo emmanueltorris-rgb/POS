@@ -63,20 +63,15 @@
         return !!(root.CloudstackStaticSupabaseMode && root.CloudstackStaticSupabaseMode.isActive());
     }
     function insertStaticItem(form, assessment) {
-        var auth = root.CloudstackSupabaseAuth;
-        if (!auth || typeof auth.client !== 'function') return Promise.reject(new Error('Supabase is unavailable.'));
-        return auth.client().then(function (supabase) {
-            return supabase.from('items').insert({
-                name: form.name.trim(),
-                item_type: form.kind,
-                selling_price: assessment.price,
-                track_stock: assessment.tracked,
-                opening_stock: assessment.quantity,
-                tax_rate_id: form.taxId || null
-            }).select().single();
-        }).then(function (result) {
-            if (result.error) throw result.error;
-            return result.data;
+        var api = root.CloudstackSupabaseApi;
+        if (!api) return Promise.reject(new Error('The Supabase data service is unavailable.'));
+        return api.createItem({
+            name: form.name.trim(),
+            item_type: form.kind,
+            selling_price: assessment.price,
+            track_stock: assessment.tracked,
+            opening_stock: assessment.quantity,
+            tax_rate_id: form.taxId || null
         });
     }
     function selected(name) { var el = document.querySelector('#items_v2 input[name="' + name + '"]:checked'); return el ? el.value : ''; }
@@ -269,9 +264,11 @@
         (staticSupabaseMode() ? Promise.resolve() : P.itemsV2Details.upload()).then(function(){
         Object.assign(data, P.itemsV2Details.data());
         var requestData = Object.assign({}, data);
+        var editChanges = null;
         if (editing && existingItem && editBaseline) {
             var changes = {};
             Object.keys(requestData).forEach(function(k){if(JSON.stringify(requestData[k]) !== JSON.stringify(editBaseline[k])) changes[k]=requestData[k];});
+            editChanges = changes;
             // Preserve stored fields that are hidden or not represented in this editor.
             requestData = Object.assign({}, existingItem, {sku_id:existingItem.itemid, inventory:existingItem.track_inventory,
                 hsn_code:existingItem.hsncode, hsn_description:existingItem.hsndescription, position:existingItem.sort_order,
@@ -301,7 +298,11 @@
         }
         if (staticSupabaseMode() && !editing) {
             insertStaticItem(f, a).then(function (row) {
-                onSaved({ type: 'success', data: Object.assign({}, row, { track_inventory: row.track_stock }) });
+                onSaved({ type: 'success', data: row });
+            }).catch(onSaveFailed);
+        } else if (staticSupabaseMode() && editing) {
+            root.CloudstackSupabaseApi.updateItem(savedItemId, editChanges || {}).then(function (row) {
+                onSaved({ type: 'success', data: row });
             }).catch(onSaveFailed);
         } else {
             P.request({ url: editing ? 'items/' + encodeURIComponent(savedItemId) + '/details' : f.family ? 'items/createFamily' : 'items', method: editing ? 'PUT' : 'POST', data: JSON.stringify(f.family ? P.itemsV2Details.family(requestData) : requestData) }, onSaved, onSaveFailed);

@@ -255,6 +255,8 @@
     try {
         /* Already on the desktop app. */
         if (navigator.userAgent.indexOf('Electron') !== -1) { return; }
+        if ((window.CloudstackStaticSupabaseMode && window.CloudstackStaticSupabaseMode.isActive())
+            || /(?:^|\.)(?:workers\.dev|pages\.dev)$/i.test(window.location.hostname || '')) { return; }
         if (get(DONE) || get(LOGIN_CARD_DISMISSED)) { return; }
 
         var req = new XMLHttpRequest();

@@ -24,6 +24,12 @@
           try {
             document.getElementById("s").textContent = m.slice(0, 90);
             document.getElementById("log").textContent += m + "\n";
+            if (
+              /(?:^|\.)(?:workers\.dev|pages\.dev)$/i.test(
+                location.hostname || "",
+              )
+            )
+              return;
             var p = JSON.stringify({
               message: "[boot-flight] BISECT " + m,
               at: "boot-flight",

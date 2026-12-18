@@ -75,6 +75,7 @@
             "static/script/js/core/receipt-data.js",
             "static/script/js/core/themeManager.js",
             "static/script/js/core/ajax.js",
+            "static/script/js/core/supabase-api.js",
             "static/script/js/core/wording-profiles.js",
             "static/script/js/core/extension-frame.js",
             "static/script/js/modules/js/extensions.js",
