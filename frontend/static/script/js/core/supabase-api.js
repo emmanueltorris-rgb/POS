@@ -706,6 +706,405 @@
         });
     }
 
+    function localDateParts(value, endOfDay) {
+        var text = String(value || '').trim();
+        if (!text) return null;
+        var match = text.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?)?$/i);
+        var date;
+        if (match) {
+            var hour = Number(match[4] || 0);
+            if (match[7]) {
+                if (match[7].toUpperCase() === 'PM' && hour < 12) hour += 12;
+                if (match[7].toUpperCase() === 'AM' && hour === 12) hour = 0;
+            }
+            date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]),
+                hour, Number(match[5] || 0), Number(match[6] || 0), 0);
+            if (!match[4] && endOfDay) date.setDate(date.getDate() + 1);
+        } else {
+            date = new Date(text);
+            if (!Number.isFinite(date.getTime())) return null;
+            if (endOfDay && /^(?:\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{4})$/.test(text)) {
+                date.setHours(0, 0, 0, 0);
+                date.setDate(date.getDate() + 1);
+            }
+        }
+        return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+    }
+
+    function reportDateRange(data) {
+        data = data || {};
+        var start = localDateParts(data.starting_date || data.start_date, false);
+        var end = localDateParts(data.ending_date || data.end_date, true);
+        return { start: start, end: end };
+    }
+
+    function dashboardDateRange(filter) {
+        var start = new Date();
+        start.setHours(0, 0, 0, 0);
+        var end = new Date(start);
+        if (filter === 'week') {
+            start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+            end = new Date(start);
+            end.setDate(end.getDate() + 7);
+        } else if (filter === 'month') {
+            start.setDate(1);
+            end = new Date(start.getFullYear(), start.getMonth() + 1, 1);
+        } else if (filter === 'year') {
+            start.setMonth(0, 1);
+            end = new Date(start.getFullYear() + 1, 0, 1);
+        } else {
+            end.setDate(end.getDate() + 1);
+        }
+        return { start: start.toISOString(), end: end.toISOString() };
+    }
+
+    function applySalesReportScope(query, data, range) {
+        data = data || {};
+        range = range || reportDateRange(data);
+        var branch = data.branch == null ? currentBranchId() : data.branch;
+        var branches = Array.isArray(branch) ? branch.map(String).filter(Boolean)
+            : String(branch || '').split(',').map(function (value) { return value.trim(); }).filter(Boolean);
+        branches = branches.filter(function (value) { return value !== 'all' && value !== 'all_branches'; });
+        if (branches.length === 1) query = query.eq('branch_id', branches[0]);
+        else if (branches.length > 1) query = query.in('branch_id', branches);
+        if (range.start) query = query.gte('created_at', range.start);
+        if (range.end) query = query.lt('created_at', range.end);
+        if (data.customerLookup) query = query.eq('customer_id', data.customerLookup);
+        if (data.tender) query = query.ilike('payment_mode', '%' + escapedSearch(data.tender) + '%');
+        if (data.receipt) query = query.ilike('sales_id', '%' + escapedSearch(data.receipt) + '%');
+        return query;
+    }
+
+    function fetchAllSales(supabase, data, range) {
+        var pageSize = 1000;
+        var rows = [];
+        function fetchPage(offset) {
+            var query = applySalesReportScope(
+                supabase.from('sales').select('*').order('created_at', { ascending: true }).order('id', { ascending: true }),
+                data,
+                range
+            ).range(offset, offset + pageSize - 1);
+            return query.then(function (result) {
+                if (result.error) throw result.error;
+                var page = result.data || [];
+                rows = rows.concat(page);
+                return page.length === pageSize ? fetchPage(offset + pageSize) : rows;
+            });
+        }
+        return fetchPage(0);
+    }
+
+    function fetchSaleItems(supabase, sales) {
+        var ids = (sales || []).map(function (sale) { return sale.id; }).filter(Boolean);
+        if (!ids.length) return Promise.resolve([]);
+        var batches = [];
+        for (var i = 0; i < ids.length; i += 100) batches.push(ids.slice(i, i + 100));
+        return Promise.all(batches.map(function (batch) {
+            return supabase.from('sale_items').select('*').in('sale_id', batch).then(function (result) {
+                if (result.error) throw result.error;
+                return result.data || [];
+            });
+        })).then(function (results) {
+            return [].concat.apply([], results);
+        });
+    }
+
+    function salesItemGroups(lines) {
+        var grouped = Object.create(null);
+        (lines || []).forEach(function (line) {
+            var key = String(line.sale_id || '');
+            if (!grouped[key]) grouped[key] = [];
+            var payload = line.payload && typeof line.payload === 'object' ? line.payload : {};
+            grouped[key].push(Object.assign({}, payload, line, {
+                item_id: line.item_id == null ? '' : String(line.item_id),
+                item_name: String(line.item_name || payload.item_name || payload.name || ''),
+                name: String(line.item_name || payload.item_name || payload.name || ''),
+                item_quantity: saleNumberOrZero(line.item_quantity),
+                item_price: saleNumberOrZero(line.item_price),
+                item_discount: saleNumberOrZero(line.item_discount),
+                item_discount_percentage: saleNumberOrZero(line.item_discount_percentage),
+                tax: saleNumberOrZero(line.gst == null ? payload.tax : line.gst),
+                total_amount: saleNumberOrZero(line.total_amount)
+            }));
+        });
+        return grouped;
+    }
+
+    function completedSales(rows) {
+        return (rows || []).filter(function (row) {
+            return !/^(?:hold|cancel(?:led|ed)?|void|deleted)$/i.test(String(row.sale_process || '').trim());
+        });
+    }
+
+    function aggregateTopItems(lines, saleIds, limit) {
+        var allowed = Object.create(null);
+        (saleIds || []).forEach(function (id) { allowed[String(id)] = true; });
+        var grouped = Object.create(null);
+        (lines || []).forEach(function (line) {
+            if (allowed[String(line.sale_id || '')] !== true) return;
+            var key = String(line.item_id || line.item_name || '');
+            if (!key) return;
+            if (!grouped[key]) grouped[key] = {
+                item_name: String(line.item_name || 'Item'),
+                total_qty: 0,
+                total_amount: 0
+            };
+            grouped[key].total_qty += saleNumberOrZero(line.item_quantity);
+            grouped[key].total_amount += saleNumberOrZero(line.total_amount);
+        });
+        return Object.keys(grouped).map(function (key) { return grouped[key]; })
+            .sort(function (a, b) { return b.total_qty - a.total_qty || b.total_amount - a.total_amount; })
+            .slice(0, limit || 5);
+    }
+
+    function summarizeSales(rows) {
+        var summary = {
+            sales_count: 0,
+            total_revenue: 0,
+            total_tax: 0,
+            total_cash: 0,
+            total_upi: 0,
+            total_card: 0
+        };
+        completedSales(rows).forEach(function (row) {
+            var total = saleNumberOrZero(row.sales_total);
+            var method = String(row.payment_mode || '').toLowerCase();
+            summary.sales_count++;
+            summary.total_revenue += total;
+            summary.total_tax += saleNumberOrZero(row.tax);
+            if (method.indexOf('cash') >= 0) summary.total_cash += total;
+            else if (method.indexOf('mpesa') >= 0 || method.indexOf('m-pesa') >= 0 || method.indexOf('upi') >= 0) summary.total_upi += total;
+            else if (method.indexOf('card') >= 0) summary.total_card += total;
+        });
+        return summary;
+    }
+
+    function salesByDate(rows) {
+        var days = Object.create(null);
+        completedSales(rows).forEach(function (row) {
+            var rawDate = row.sale_date || row.created_at || '';
+            var key = String(rawDate).slice(0, 10);
+            if (!key) return;
+            if (!days[key]) days[key] = { date: key, sales_count: 0, total_sales: 0, total_revenue: 0 };
+            days[key].sales_count++;
+            days[key].total_sales += saleNumberOrZero(row.sales_total);
+            days[key].total_revenue += saleNumberOrZero(row.sales_total);
+        });
+        return Object.keys(days).sort().map(function (key) { return days[key]; });
+    }
+
+    function getDashboardOverview(filter) {
+        var selectedRange = dashboardDateRange(String(filter || 'day'));
+        var todayRange = dashboardDateRange('day');
+        var data = { branch: currentBranchId() };
+        var supabaseClient;
+        return client().then(function (supabase) {
+            supabaseClient = supabase;
+            var recentQuery = supabase.from('sales').select('*').order('created_at', { ascending: false }).limit(8);
+            if (currentBranchId()) recentQuery = recentQuery.eq('branch_id', currentBranchId());
+            return Promise.all([
+                fetchAllSales(supabase, data, selectedRange),
+                selectedRange.start === todayRange.start
+                    ? Promise.resolve(null)
+                    : fetchAllSales(supabase, data, todayRange),
+                recentQuery,
+                supabase.from('items').select('id', { count: 'exact', head: true }),
+                supabase.from('items').select('id', { count: 'exact', head: true })
+                    .eq('track_stock', true).lte('opening_stock', 5),
+                supabase.from('customers').select('id', { count: 'exact', head: true })
+            ]);
+        }).then(function (results) {
+            results.slice(2).forEach(function (result) {
+                if (result.error) throw result.error;
+            });
+            var sales = results[0] || [];
+            var todaySales = results[1] || sales;
+            var recent = (results[2].data || []).map(function (row) { return mapSaleHistoryRow(row); });
+            var periodSummary = summarizeSales(sales);
+            var todaySummary = summarizeSales(todaySales);
+            return fetchSaleItems(supabaseClient, completedSales(sales)).then(function (lines) {
+                var topItems = aggregateTopItems(lines, completedSales(sales).map(function (row) { return row.id; }), 5);
+                return {
+                    kpis: {
+                        total_sales: periodSummary.total_revenue,
+                        total_purchase: 0,
+                        total_expenses: 0,
+                        total_tax: periodSummary.total_tax,
+                        total_upi: periodSummary.total_upi,
+                        total_cash: periodSummary.total_cash,
+                        total_card: periodSummary.total_card
+                    },
+                    sales_count: todaySummary.sales_count,
+                    total_revenue: todaySummary.total_revenue,
+                    today: {
+                        sales_count: todaySummary.sales_count,
+                        total_revenue: todaySummary.total_revenue
+                    },
+                    items_count: results[3].count || 0,
+                    low_stock_count: results[4].count || 0,
+                    customers_count: results[5].count || 0,
+                    recent_sales: recent,
+                    recentSales: recent,
+                    topItems: topItems,
+                    sales_by_date: salesByDate(sales),
+                    profit: null
+                };
+            });
+        });
+    }
+
+    function reportSalesPage(data, instant) {
+        data = data || {};
+        var page = Math.max(1, Number(data.page) || 1);
+        var pageSize = Math.min(2000, Math.max(1, Number(data.limit) || 25));
+        var range = reportDateRange(data);
+        return client().then(function (supabase) {
+            var query = applySalesReportScope(
+                supabase.from('sales').select('*', { count: 'exact' })
+                    .order('created_at', { ascending: false }),
+                data,
+                range
+            ).range((page - 1) * pageSize, page * pageSize - 1);
+            return query.then(function (result) {
+                if (result.error) throw result.error;
+                var rows = completedSales(result.data || []);
+                var total = result.count == null ? rows.length : result.count;
+                return fetchSaleItems(supabase, rows).then(function (lines) {
+                    var grouped = salesItemGroups(lines);
+                    var list = rows.map(function (row) {
+                        var payload = row.payload && typeof row.payload === 'object' ? row.payload : {};
+                        var items = grouped[String(row.id)] || [];
+                        var qty = items.reduce(function (sum, line) { return sum + saleNumberOrZero(line.item_quantity); }, 0);
+                        var amount = saleNumberOrZero(row.sales_sub_total);
+                        if (!amount) amount = items.reduce(function (sum, line) { return sum + saleNumberOrZero(line.total_amount); }, 0);
+                        var mapped = mapSaleHistoryRow(row, items);
+                        mapped.customer_phone = String(row.customer_phone || '');
+                        mapped.number_of_items = Number(row.number_of_items) || qty;
+                        mapped.total_qty = qty;
+                        mapped.items_total = amount;
+                        mapped.extra_discount = saleNumberOrZero(row.discount);
+                        mapped.user_name = String(row.sold_by || payload.sold_by || payload.created_by || '');
+                        mapped.date = row.sale_date || row.created_at || '';
+                        mapped.string_date = mapped.date;
+                        return mapped;
+                    });
+                    return {
+                        list: list,
+                        total: total,
+                        total_pages: Math.ceil(total / pageSize),
+                        current_page: page,
+                        per_page: pageSize
+                    };
+                });
+            });
+        });
+    }
+
+    function salesSummaryReport(data) {
+        data = data || {};
+        var range = reportDateRange(data);
+        return client().then(function (supabase) {
+            return fetchAllSales(supabase, data, range).then(function (sales) {
+                sales = completedSales(sales);
+                var summary = summarizeSales(sales);
+                var discounts = sales.reduce(function (total, row) { return total + saleNumberOrZero(row.discount); }, 0);
+                var orderTypes = Object.create(null);
+                sales.forEach(function (row) {
+                    var type = String(row.dine_type || 'Unknown');
+                    if (!orderTypes[type]) orderTypes[type] = { dine_type: type, total_sales: 0, sale_count: 0 };
+                    orderTypes[type].total_sales += saleNumberOrZero(row.sales_total);
+                    orderTypes[type].sale_count++;
+                });
+                return {
+                    discounts: discounts,
+                    gross_profit: 0,
+                    refunds: 0,
+                    cogs: 0,
+                    sales_exclude_tax: Math.max(0, summary.total_revenue - summary.total_tax),
+                    sales_include_tax: summary.total_revenue,
+                    net_sales: summary.total_revenue,
+                    net_sales_tax: summary.total_tax,
+                    order_type_summary: Object.keys(orderTypes).map(function (key) { return orderTypes[key]; }),
+                    sales_count: summary.sales_count,
+                    total_revenue: summary.total_revenue,
+                    sales_by_date: salesByDate(sales)
+                };
+            });
+        });
+    }
+
+    function dailySalesReport(data) {
+        data = data || {};
+        var range = reportDateRange(data);
+        return client().then(function (supabase) {
+            return fetchAllSales(supabase, data, range).then(function (rows) {
+                rows = completedSales(rows);
+                return fetchSaleItems(supabase, rows).then(function (lines) {
+                    var bySale = salesItemGroups(lines);
+                    var products = Object.create(null);
+                    var payments = Object.create(null);
+                    var dine = Object.create(null);
+                    var discountTotal = 0;
+                    var taxTotal = 0;
+                    rows.forEach(function (sale) {
+                        var mode = String(sale.payment_mode || 'Unknown');
+                        if (!payments[mode]) payments[mode] = { payment_mode: mode, sale_payment: 0 };
+                        payments[mode].sale_payment += saleNumberOrZero(sale.sales_total);
+                        discountTotal += saleNumberOrZero(sale.discount);
+                        taxTotal += saleNumberOrZero(sale.tax);
+                        var dineType = String(sale.dine_type || 'Unknown');
+                        if (!dine[dineType]) dine[dineType] = { dine_type: dineType, dine_count: 0, dine_pax: 0, dine_amount: 0 };
+                        dine[dineType].dine_count++;
+                        dine[dineType].dine_pax += saleNumberOrZero(sale.person_count);
+                        dine[dineType].dine_amount += saleNumberOrZero(sale.sales_total);
+                        (bySale[String(sale.id)] || []).forEach(function (line) {
+                            var key = String(line.item_id || line.item_name || '');
+                            if (!key) return;
+                            if (!products[key]) products[key] = {
+                                product_name: line.item_name,
+                                product_sku: String(line.barcode_id || ''),
+                                product_qty: 0,
+                                product_subtotal: 0,
+                                product_discount: 0,
+                                product_tax: 0,
+                                product_total: 0,
+                                product_profit: 0,
+                                closing_stock: null
+                            };
+                            products[key].product_qty += saleNumberOrZero(line.item_quantity);
+                            products[key].product_subtotal += saleNumberOrZero(line.item_price) * saleNumberOrZero(line.item_quantity);
+                            products[key].product_discount += saleNumberOrZero(line.item_discount);
+                            products[key].product_tax += saleNumberOrZero(line.tax);
+                            products[key].product_total += saleNumberOrZero(line.total_amount);
+                        });
+                    });
+                    return {
+                        branch_details: {
+                            date: new Date().toISOString(),
+                            from_date: data.starting_date || '',
+                            to_date: data.ending_date || '',
+                            branch_name: '',
+                            branch_address: '',
+                            branch_phone: '',
+                            branch_email: '',
+                            period_label: data.serving_period || 'Full day'
+                        },
+                        product_details: Object.keys(products).map(function (key) { return products[key]; }),
+                        spoilage_details: [],
+                        payment_details: Object.keys(payments).map(function (key) { return payments[key]; }),
+                        extra_discount: { total_sale_extra_discount: discountTotal, by_type: [] },
+                        table_summary: [],
+                        tax_details: taxTotal > 0 ? [{ tax_name: 'Tax', total_tax: taxTotal }] : [],
+                        dine_details: Object.keys(dine).map(function (key) { return dine[key]; }),
+                        sales_count: rows.length,
+                        total_revenue: rows.reduce(function (total, row) { return total + saleNumberOrZero(row.sales_total); }, 0),
+                        sales_by_date: salesByDate(rows)
+                    };
+                });
+            });
+        });
+    }
+
     function operationRow(row) {
         if (!row) return null;
         return {
@@ -1104,6 +1503,41 @@
         var path = String(params.url || '').replace(/^\/+/, '').split('?')[0].replace(/\/+$/, '');
         var parts = path.split('/');
         var data = requestData(params);
+
+        if (path === 'dashboard/getOverview' && method === 'GET') {
+            respond(getDashboardOverview(data.filter), callback, failure, function (overview) {
+                return { type: 'success', data: overview };
+            });
+            return true;
+        }
+
+        if (path === 'sales/salesReports' && method === 'GET') {
+            respond(reportSalesPage(data, false), callback, failure, function (result) {
+                return { type: 'success', data: result };
+            });
+            return true;
+        }
+
+        if (path === 'sales/instantSalesReports' && method === 'GET') {
+            respond(reportSalesPage(data, true), callback, failure, function (result) {
+                return { type: 'success', data: result };
+            });
+            return true;
+        }
+
+        if (path === 'sales/salesSummaryReports' && method === 'GET') {
+            respond(salesSummaryReport(data), callback, failure, function (summary) {
+                return { type: 'success', data: summary };
+            });
+            return true;
+        }
+
+        if (path === 'sales/dailySalesReports' && method === 'GET') {
+            respond(dailySalesReport(data), callback, failure, function (report) {
+                return { type: 'success', data: report };
+            });
+            return true;
+        }
 
         if (path === 'sales/pendingOnlineOrders' && method === 'GET') {
             if (typeof callback === 'function') callback({ type: 'success', data: [], calls: [] });
