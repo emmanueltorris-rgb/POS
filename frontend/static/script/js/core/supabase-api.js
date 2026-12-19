@@ -288,6 +288,180 @@
         });
     }
 
+    function saleNumberOrZero(value) {
+        var number = Number(value);
+        return Number.isFinite(number) ? number : 0;
+    }
+
+    function applySalesFilters(query, data) {
+        var filters = data.filters || {};
+        if (typeof filters === 'string') filters = parseData(filters);
+        if (!filters || typeof filters !== 'object' || Array.isArray(filters)) filters = {};
+
+        var columns = {
+            _id: 'id',
+            sales_id: 'sales_id',
+            customer_id: 'customer_id',
+            customer_name: 'customer_name',
+            payment_status: 'payment_status',
+            sale_process: 'sale_process',
+            table_number: 'table_number'
+        };
+        Object.keys(columns).forEach(function (key) {
+            var value = filters[key];
+            if (value == null || typeof value === 'object') {
+                if (!value || typeof value !== 'object' || !value.$regex) return;
+                var pattern = String(value.$regex).replace(/^\^|\$$/g, '');
+                var exact = String(value.$regex).charAt(0) === '^' && String(value.$regex).slice(-1) === '$';
+                query = query.ilike(columns[key], exact ? pattern : '%' + pattern + '%');
+                return;
+            }
+            query = query.ilike(columns[key], String(value));
+        });
+
+        var dateFilter = filters.date || filters.created_at;
+        if (dateFilter && typeof dateFilter === 'object') {
+            if (dateFilter.$gte != null) query = query.gte('created_at', dateFilter.$gte);
+            if (dateFilter.$lte != null) query = query.lte('created_at', dateFilter.$lte);
+        }
+        if (data.customerLookup) query = query.eq('customer_id', data.customerLookup);
+        if (data.tender) query = query.ilike('payment_mode', '%' + String(data.tender) + '%');
+        if (data.table_number) query = query.eq('table_number', data.table_number);
+        return query;
+    }
+
+    function mapSaleHistoryRow(row, items) {
+        var payload = row.payload && typeof row.payload === 'object' ? row.payload : {};
+        var saleItems = Array.isArray(items) ? items : (Array.isArray(payload.items) ? payload.items : []);
+        var createdAt = row.created_at || row.sale_date || null;
+        return Object.assign({}, row, {
+            id: String(row.id || row.sales_id || ''),
+            _id: String(row.id || row.sales_id || ''),
+            sales_id: String(row.sales_id || row.id || ''),
+            customer_name: String(row.customer_name || ''),
+            sold_by: String(row.sold_by || payload.sold_by || payload.created_by || ''),
+            date: row.sale_date || createdAt,
+            string_date: row.sale_date || createdAt,
+            created_date: createdAt,
+            updated_date: row.updated_at || createdAt,
+            table_number: String(row.table_number || ''),
+            number_of_items: Number(row.number_of_items) || saleItems.length,
+            sales_total: saleNumberOrZero(row.sales_total),
+            payment_status: String(row.payment_status || 'unpaid'),
+            sale_process: String(row.sale_process || 'Add'),
+            currencyDigits: Number.isInteger(Number(row.currencyDigits)) ? Number(row.currencyDigits) : 2,
+            items: saleItems
+        });
+    }
+
+    function attachSaleItems(supabase, rows) {
+        var ids = rows.map(function (row) { return row.id; }).filter(Boolean);
+        if (!ids.length) return Promise.resolve([]);
+        return supabase.from('sale_items').select('*').in('sale_id', ids).then(function (result) {
+            if (result.error) throw result.error;
+            var bySale = Object.create(null);
+            (result.data || []).forEach(function (line) {
+                var saleId = String(line.sale_id || '');
+                if (!bySale[saleId]) bySale[saleId] = [];
+                bySale[saleId].push(Object.assign({}, line, {
+                    item_id: line.item_id == null ? '' : String(line.item_id),
+                    item_name: String(line.item_name || ''),
+                    name: String(line.item_name || ''),
+                    item_quantity: saleNumberOrZero(line.item_quantity),
+                    quantity: saleNumberOrZero(line.item_quantity),
+                    item_price: saleNumberOrZero(line.item_price),
+                    unit_price: saleNumberOrZero(line.item_price),
+                    total_amount: saleNumberOrZero(line.total_amount)
+                }));
+            });
+            return rows.map(function (row) { return mapSaleHistoryRow(row, bySale[String(row.id)] || []); });
+        });
+    }
+
+    function listSales(data) {
+        data = data || {};
+        var page = Math.max(1, Number(data.page) || 1);
+        var pageSize = Math.min(500, Math.max(1, Number(data.limit) || 25));
+        return client().then(function (supabase) {
+            var query = supabase.from('sales').select('*', { count: 'exact' });
+            var branchId = currentBranchId();
+            if (branchId) query = query.eq('branch_id', branchId);
+            query = applySalesFilters(query, data);
+            query = query.order('created_at', { ascending: false })
+                .range((page - 1) * pageSize, page * pageSize - 1);
+            return query;
+        }).then(function (result) {
+            if (result.error) throw result.error;
+            var rows = result.data || [];
+            var total = result.count == null ? rows.length : result.count;
+            var includeItems = data.include_items === true || data.include_items === 'true'
+                || data.includeItems === true || data.includeItems === 'true';
+            var mapped = rows.map(function (row) { return mapSaleHistoryRow(row); });
+            var mappedPromise = includeItems
+                ? client().then(function (supabase) { return attachSaleItems(supabase, rows); })
+                : Promise.resolve(mapped);
+            return mappedPromise.then(function (list) {
+                var payments = Object.create(null);
+                var totalAmount = 0;
+                var cancelled = 0;
+                list.forEach(function (sale) {
+                    totalAmount += sale.sales_total;
+                    if (/^(cancel|cancelled|canceled)$/i.test(sale.sale_process)) cancelled++;
+                    var method = String(sale.payment_mode || 'Other');
+                    payments[method] = (payments[method] || 0) + sale.sales_total;
+                });
+                var currencySymbol = window.PosnicPro && window.PosnicPro.local
+                    ? String(window.PosnicPro.local.get('currencySign') || '') : '';
+                return {
+                    list: list,
+                    total: total,
+                    summary: {
+                        count: total,
+                        cancelled: cancelled,
+                        currencies: [{
+                            currencyCode: '',
+                            currencySymbol: currencySymbol,
+                            currencyDigits: 2,
+                            total: totalAmount,
+                            payments: Object.keys(payments).map(function (method) {
+                                return { method: method, amount: payments[method] };
+                            })
+                        }]
+                    }
+                };
+            });
+        });
+    }
+
+    function latestSales(data) {
+        data = data || {};
+        var holdOnly = String(data.type || '') === 'hold';
+        return client().then(function (supabase) {
+            var query = supabase.from('sales').select('*');
+            var branchId = currentBranchId();
+            if (branchId) query = query.eq('branch_id', branchId);
+            query = holdOnly ? query.eq('sale_process', 'Hold')
+                : query.in('sale_process', ['Add', 'Edit', 'Hold']);
+            return query.order('created_at', { ascending: false }).limit(holdOnly ? 20 : 6);
+        }).then(function (result) {
+            if (result.error) throw result.error;
+            var rows = (result.data || []).map(function (row) {
+                var sale = mapSaleHistoryRow(row);
+                return {
+                    sales_document_id: sale.id,
+                    sales_id: sale.sales_id,
+                    customer_name: sale.customer_name,
+                    sale_process: sale.sale_process,
+                    number_of_items: sale.number_of_items,
+                    total_amount: sale.sales_total,
+                    payment_status: sale.payment_status,
+                    parked_at: row.updated_at || row.created_at || null
+                };
+            });
+            return JSON.stringify(rows);
+        });
+    }
+
     function operationRow(row) {
         if (!row) return null;
         return {
@@ -711,7 +885,16 @@
         }
 
         if (path === 'sales/getLatestSales' && method === 'GET') {
-            if (typeof callback === 'function') callback({ type: 'success', data: '[]' });
+            respond(latestSales(data), callback, failure, function (rows) {
+                return { type: 'success', data: rows };
+            });
+            return true;
+        }
+
+        if (path === 'sales' && method === 'GET') {
+            respond(listSales(data), callback, failure, function (result) {
+                return { type: 'success', data: result };
+            });
             return true;
         }
 
