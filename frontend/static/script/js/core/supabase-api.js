@@ -1105,6 +1105,176 @@
         });
     }
 
+    var moduleSettingKeys = [
+        'table_options', 'hardware_weight_machine_enable', 'staff_shifts_enable',
+        'staff_tips_enable', 'staff_roster_enable', 'cash_register_enable',
+        'till_lock_enable', 'module_tax_enable', 'module_credit_enable',
+        'module_marketing_enable', 'module_messaging_enable', 'module_channels_enable',
+        'module_online_ordering_enable', 'module_kiosk_enable', 'module_ai_assist_enable',
+        'module_captain_enable', 'module_mobile_pos_enable', 'module_billing_outlets_enable',
+        'module_delivery_partners_enable', 'module_webshop_enable',
+        'module_recyclebin_enable', 'module_themes_enable', 'module_cashbook_enable',
+        'module_demo_data_enable', 'quick_sale_enable', 'quotes_enable',
+        'invoices_enable', 'custom_charges_enable', 'pl_include_cashbook',
+        'ai_enabled', 'ask_posnic_enabled'
+    ];
+
+    function enabledValue(value) {
+        return value === true || value === 1 || value === '1' || String(value).toLowerCase() === 'true';
+    }
+
+    function readStoreSettings(supabase) {
+        return supabase.from('store_settings').select('*').eq('id', 1).maybeSingle().then(function (result) {
+            if (result.error) throw result.error;
+            return result.data || { id: 1 };
+        });
+    }
+
+    function readStoreModules(supabase) {
+        return supabase.from('store_modules').select('key,enabled').then(function (result) {
+            if (result.error) throw result.error;
+            var modules = Object.create(null);
+            (result.data || []).forEach(function (row) {
+                if (row && row.key != null) modules[String(row.key)] = row.enabled === true;
+            });
+            return modules;
+        });
+    }
+
+    function mapStoreSettings(row, modules) {
+        row = row || {};
+        modules = modules || {};
+        var country = String(row.country || '');
+        var state = String(row.state_region || '');
+        var currency = String(row.currency || '');
+        var timezone = String(row.timezone || 'UTC');
+        var dateFormat = String(row.date_format || 'dd/mm/yyyy');
+        var settings = Object.assign({}, row, {
+            id: 1,
+            country: country,
+            state: state,
+            state_region: state,
+            country_id: String(row.country_id || ''),
+            currency_setting: currency,
+            currency_text: currency,
+            currency_type: currency,
+            time_zone: timezone,
+            timezone: timezone,
+            storedate: dateFormat,
+            clientdate: dateFormat,
+            serverdate: String(row.server_date_format || dateFormat),
+            server_dateformat: String(row.server_date_format || dateFormat),
+            dateformat_text: dateFormat,
+            date_format: dateFormat,
+            stock_default: String(row.stock_default || ''),
+            stock_management: row.stock_management !== false,
+            onboarding_completed: row.onboarding_completed === true,
+            first_run_done: row.onboarding_completed === true,
+            first_run_decided: row.onboarding_completed === true,
+            branch_id: 'main',
+            branch_name: String(row.branch_name || 'Main Branch'),
+            register: [],
+            sms_auto_send_time: '09:00 AM',
+            sms_retry_period: 5,
+            sms_max_retries: 3,
+            sales_search_fields: ['name', 'sku', 'barcode', 'plu'],
+            sales_search_display_fields: ['sku', 'category', 'price', 'stock', 'image'],
+            online_ordering: {}
+        });
+        moduleSettingKeys.forEach(function (key) {
+            if (Object.prototype.hasOwnProperty.call(modules, key)) settings[key] = modules[key];
+        });
+        return settings;
+    }
+
+    function storeSettingsPayload(existing, values, complete) {
+        values = values || {};
+        var payload = Object.assign({}, existing || {}, { id: 1 });
+        var fields = {
+            country: ['country', 'setting_country'],
+            state_region: ['state_region', 'state', 'setting_state'],
+            currency: ['currency', 'currency_setting', 'currency_type', 'currencyText'],
+            timezone: ['timezone', 'time_zone'],
+            date_format: ['date_format', 'storedate', 'clientdate'],
+            stock_default: ['stock_default', 'preference']
+        };
+        Object.keys(fields).forEach(function (column) {
+            var keys = fields[column];
+            for (var i = 0; i < keys.length; i++) {
+                if (values[keys[i]] !== undefined && values[keys[i]] !== null) {
+                    payload[column] = String(values[keys[i]]);
+                    break;
+                }
+            }
+        });
+        if (values.onboarding_completed !== undefined) {
+            payload.onboarding_completed = enabledValue(values.onboarding_completed);
+        }
+        if (enabledValue(values.first_run_decided) || enabledValue(values.first_run_done) || complete === true) {
+            payload.onboarding_completed = true;
+        }
+        return payload;
+    }
+
+    function saveStoreSettings(values, complete) {
+        return client().then(function (supabase) {
+            return readStoreSettings(supabase).then(function (existing) {
+                var payload = storeSettingsPayload(existing, values, complete);
+                return supabase.from('store_settings').upsert(payload, { onConflict: 'id' })
+                    .select('*').single();
+            });
+        }).then(function (result) {
+            if (result.error) throw result.error;
+            return result.data || { id: 1 };
+        });
+    }
+
+    function featureRows(values) {
+        values = values || {};
+        return moduleSettingKeys.filter(function (key) {
+            return values[key] !== undefined;
+        }).map(function (key) {
+            return { key: key, enabled: enabledValue(values[key]) };
+        });
+    }
+
+    function saveStoreModules(values) {
+        values = values || {};
+        var rows = featureRows(values);
+        return client().then(function (supabase) {
+            var write = rows.length
+                ? supabase.from('store_modules').upsert(rows, { onConflict: 'key' }).select('key,enabled')
+                : Promise.resolve({ data: [], error: null });
+            return write.then(function (result) {
+                if (result.error) throw result.error;
+                return readStoreModules(supabase);
+            }).then(function (modules) {
+                return { supabase: supabase, modules: modules };
+            });
+        }).then(function (state) {
+            var needsCompletion = enabledValue(values.first_run_decided)
+                || enabledValue(values.first_run_done)
+                || enabledValue(values.onboarding_completed);
+            if (!needsCompletion) return state.modules;
+            return readStoreSettings(state.supabase).then(function (existing) {
+                var payload = storeSettingsPayload(existing, {}, true);
+                return state.supabase.from('store_settings').upsert(payload, { onConflict: 'id' })
+                    .select('*').single().then(function (result) {
+                        if (result.error) throw result.error;
+                        return state.modules;
+                    });
+            });
+        });
+    }
+
+    function storeSettingsResponse() {
+        return client().then(function (supabase) {
+            return Promise.all([readStoreSettings(supabase), readStoreModules(supabase)]);
+        }).then(function (results) {
+            return mapStoreSettings(results[0], results[1]);
+        });
+    }
+
     function operationRow(row) {
         if (!row) return null;
         return {
@@ -1503,6 +1673,73 @@
         var path = String(params.url || '').replace(/^\/+/, '').split('?')[0].replace(/\/+$/, '');
         var parts = path.split('/');
         var data = requestData(params);
+
+        if (path === 'branches/getOneStore' && method === 'GET') {
+            respond(storeSettingsResponse(), callback, failure, function (settings) {
+                return { type: 'success', data: settings };
+            });
+            return true;
+        }
+
+        if (path === 'setting/starterLocale' && method === 'GET') {
+            respond(storeSettingsResponse(), callback, failure, function (settings) {
+                return { type: 'success', data: settings };
+            });
+            return true;
+        }
+
+        if (path === 'setting/starterLocale' && (method === 'PUT' || method === 'POST')) {
+            respond(saveStoreSettings(data, true), callback, failure, function (row) {
+                return {
+                    type: 'success',
+                    data: mapStoreSettings(row),
+                    message: 'Starter settings saved.'
+                };
+            });
+            return true;
+        }
+
+        if (path === 'items/stockPreference' && method === 'GET') {
+            respond(storeSettingsResponse(), callback, failure, function (settings) {
+                return { type: 'success', data: { preference: settings.stock_default || '' } };
+            });
+            return true;
+        }
+
+        if (path === 'items/stockPreference' && (method === 'PUT' || method === 'POST')) {
+            respond(saveStoreSettings({ preference: data.preference }), callback, failure, function (row) {
+                return {
+                    type: 'success',
+                    data: { preference: String(row.stock_default || '') },
+                    message: 'Stock preference saved.'
+                };
+            });
+            return true;
+        }
+
+        if ((path === 'settings/group/features' || path === 'settings/modules') && method === 'GET') {
+            respond(client().then(readStoreModules), callback, failure, function (modules) {
+                return { type: 'success', data: modules };
+            });
+            return true;
+        }
+
+        if ((path === 'settings/group/features' || path === 'settings/modules')
+            && (method === 'PUT' || method === 'POST')) {
+            respond(saveStoreModules(data), callback, failure, function (modules) {
+                return { type: 'success', data: modules, message: 'Feature switches saved.' };
+            });
+            return true;
+        }
+
+        if (path === 'setting/updateCommonSettings'
+            && (method === 'PUT' || method === 'POST')
+            && (data.modules_only === true || data.modules_only === 'true')) {
+            respond(saveStoreModules(data), callback, failure, function (modules) {
+                return { type: 'success', data: modules, message: 'Feature switches saved.' };
+            });
+            return true;
+        }
 
         if (path === 'dashboard/getOverview' && method === 'GET') {
             respond(getDashboardOverview(data.filter), callback, failure, function (overview) {
