@@ -359,6 +359,117 @@
         });
     }
 
+    function saleNumber(value, fallback) {
+        if (value == null || String(value).trim() === '') return fallback;
+        var number = Number(String(value).replace(/,/g, '').trim());
+        return Number.isFinite(number) ? number : fallback;
+    }
+
+    function checkoutAmountFromDom(selector, textContent) {
+        var element = window.jQuery ? window.jQuery(selector) : null;
+        if (element && element.length) {
+            return saleNumber(textContent ? element.text() : element.val(), NaN);
+        }
+        var node = window.document && window.document.querySelector(selector);
+        return node ? saleNumber(textContent ? node.textContent : node.value, NaN) : NaN;
+    }
+
+    function normalizedPaymentMethod(payload) {
+        payload = payload || {};
+        var method = String(payload.payment_method || '').trim().toLowerCase();
+        if (!method) {
+            var modes = Object.keys(payload.multi_payment || {}).filter(function (key) {
+                return saleNumber(payload.multi_payment[key], 0) > 0;
+            });
+            method = modes.length === 1 ? modes[0] : String(payload.payment_mode || '');
+        }
+        method = method.replace(/[^a-z]/g, '');
+        if (method.indexOf('mpesa') !== -1) return 'mpesa';
+        if (method === 'cash') return 'cash';
+        return method;
+    }
+
+    function updateSaleRow(supabase, saleId, values) {
+        return supabase.from('sales').update(values).eq('id', saleId).select('*').maybeSingle()
+            .then(function (result) {
+                if (result.error) throw result.error;
+                if (!result.data) throw new Error('Supabase did not return the updated sale.');
+                return result.data;
+            });
+    }
+
+    function isMissingSaleColumn(error) {
+        return !!error && (
+            error.code === 'PGRST204' ||
+            error.code === '42703' ||
+            /column .* (?:not found|does not exist)|schema cache/i.test(String(error.message || ''))
+        );
+    }
+
+    function updateSaleMetadata(supabase, sale, requiredValues, optionalValues) {
+        return updateSaleRow(supabase, sale.id, requiredValues).then(function (updated) {
+            if (!optionalValues || !Object.keys(optionalValues).length) return updated;
+            return updateSaleRow(supabase, sale.id, optionalValues).catch(function (error) {
+                if (isMissingSaleColumn(error)) return updated;
+                throw error;
+            });
+        });
+    }
+
+    var mpesaCheckoutCache = Object.create(null);
+
+    function cacheMpesaCheckout(saleId, response) {
+        var id = String(saleId || '');
+        if (!id) return;
+        mpesaCheckoutCache[id] = response;
+        var mpesa = window.CloudstackSupabaseMpesa;
+        if (!mpesa || typeof mpesa.stkPush !== 'function' || mpesa.stkPush._saleCheckoutCache) return;
+        var originalStkPush = mpesa.stkPush;
+        var cachedStkPush = function (payload) {
+            var requestedSaleId = String(payload && payload.saleId || '');
+            if (requestedSaleId && Object.prototype.hasOwnProperty.call(mpesaCheckoutCache, requestedSaleId)) {
+                var cached = mpesaCheckoutCache[requestedSaleId];
+                delete mpesaCheckoutCache[requestedSaleId];
+                return Promise.resolve(cached);
+            }
+            return originalStkPush.apply(this, arguments);
+        };
+        cachedStkPush._saleCheckoutCache = true;
+        mpesa.stkPush = cachedStkPush;
+    }
+
+    function invokeMpesaCheckout(supabase, sale, payload, amount) {
+        if (!supabase.functions || typeof supabase.functions.invoke !== 'function') {
+            return Promise.reject(new Error('Supabase Edge Functions are unavailable for M-Pesa checkout.'));
+        }
+        var phone = String(payload.customer_phone || payload.phone || '').trim();
+        if (!phone) return Promise.reject(new Error('Enter the customer phone number before starting M-Pesa checkout.'));
+        var branchId = String(payload.branch_id || currentBranchId() || 'default');
+        return supabase.functions.invoke('mpesa-stk-push', {
+            body: {
+                phone: phone,
+                amount: Math.round(amount),
+                saleId: String(sale.id || sale.sales_id),
+                branchId: branchId
+            }
+        }).then(function (result) {
+            if (result.error) throw result.error;
+            var response = result.data || {};
+            if (response.error) throw new Error(response.error);
+            var checkoutRequestId = response.checkoutRequestId || response.checkout_request_id
+                || response.mpesa_checkout_request_id || '';
+            var completed = response.status === 'completed' || response.status === 'paid';
+            if (!checkoutRequestId && !completed) {
+                throw new Error(response.message || 'M-Pesa did not return a checkout request ID.');
+            }
+            return {
+                response: response,
+                checkoutRequestId: String(checkoutRequestId),
+                completed: completed
+            };
+        });
+    }
+
     function createSale(payload) {
         payload = Object.assign({}, payload || {});
         if (!Array.isArray(payload.items) || !payload.items.length) return Promise.reject(new Error('Add at least one item to the sale.'));
@@ -371,7 +482,39 @@
         if (window.PosnicPro && window.PosnicPro.local) {
             payload.branch_id = payload.branch_id || window.PosnicPro.local.get('branch_id_set') || '';
         }
+        var paymentMethod = normalizedPaymentMethod(payload);
+        var paymentEntries = Object.keys(payload.multi_payment || {}).map(function (mode) {
+            return saleNumber(payload.multi_payment[mode], 0);
+        });
+        var amountPaid = saleNumber(payload.amount_paid, paymentEntries.reduce(function (sum, amount) {
+            return sum + amount;
+        }, 0));
+        if (!amountPaid && paymentMethod === 'cash') {
+            amountPaid = saleNumber(payload.partial_balance, 0);
+        }
+        var cashReceived = saleNumber(payload.cash_received, checkoutAmountFromDom('#tendered_amount', false));
+        if (!Number.isFinite(cashReceived)) cashReceived = amountPaid;
+        var changeDue = saleNumber(payload.change_due, checkoutAmountFromDom('#tendered_balance', true));
+        if (!Number.isFinite(changeDue)) changeDue = Math.max(0, cashReceived - amountPaid);
+        var subtotal = saleNumber(payload.subtotal, saleNumber(payload.sales_sub_total, 0));
+        var discount = saleNumber(payload.discount, saleNumber(payload.payment_descriptiondiscount, 0));
+        var tax = saleNumber(payload.tax, 0);
+        var total = saleNumber(payload.total, saleNumber(payload.sales_total, 0));
+        payload.payment_method = paymentMethod;
+        payload.amount_paid = amountPaid;
+        payload.change_due = changeDue;
+        payload.subtotal = subtotal;
+        payload.discount = discount;
+        payload.tax = tax;
+        payload.total = total;
+        payload.status = paymentMethod === 'mpesa' ? 'pending' : 'completed';
+        if (!payload.payment_mode && paymentMethod) {
+            payload.payment_mode = paymentMethod === 'mpesa' ? 'M-Pesa' : paymentMethod === 'cash' ? 'Cash' : paymentMethod;
+        }
+        if (paymentMethod === 'cash') payload.cash_received = cashReceived;
+        var supabaseClient;
         return client().then(function (supabase) {
+            supabaseClient = supabase;
             return supabase.rpc('create_pos_sale', { p_payload: payload });
         }).then(function (result) {
             if (result.error) throw result.error;
@@ -379,17 +522,83 @@
             var id = row.id || row.sales_id;
             if (!id) throw new Error('Supabase did not return the saved sale.');
             row.id = String(id);
-            row._id = String(row.id);
-            row.sales_id = String(row.sales_id || row.id);
-            row.name = String(row.customer_name || payload.customer_name || '');
-            row.phone = String(row.customer_phone || payload.customer_phone || '');
-            row.customer_balance = Number(row.customer_balance) || 0;
-            row.country_sort = row.country_sort || '';
-            row.sms = row.sms === true;
-            row.whatsapp = row.whatsapp === true;
-            row.print = row.print === true;
-            row.mail = row.mail === true;
-            return { type: 'success', data: row, message: 'Sale saved.' };
+            var requiredValues = {
+                payload: payload,
+                payment_mode: payload.payment_mode || '',
+                payment_status: paymentMethod === 'mpesa' ? 'pending' : paymentMethod === 'cash' ? 'paid' : row.payment_status
+            };
+            var optionalValues = {
+                status: paymentMethod === 'mpesa' ? 'pending' : 'completed',
+                amount_paid: amountPaid,
+                change_due: changeDue,
+                payment_method: paymentMethod
+            };
+            return updateSaleMetadata(supabaseClient, row, requiredValues, optionalValues).then(function (savedSale) {
+                row = Object.assign(row, savedSale);
+                if (paymentMethod !== 'mpesa') return row;
+                var checkoutId = row.mpesa_checkout_request_id || row.checkout_request_id;
+                var checkoutPromise = checkoutId
+                    ? Promise.resolve({
+                        response: {
+                            checkoutRequestId: String(checkoutId),
+                            status: row.payment_status === 'paid' ? 'completed' : 'pending'
+                        },
+                        checkoutRequestId: String(checkoutId),
+                        completed: row.payment_status === 'paid'
+                    })
+                    : invokeMpesaCheckout(supabaseClient, row, payload, amountPaid);
+                return checkoutPromise.then(function (checkout) {
+                    var completed = checkout.completed;
+                    var response = checkout.response;
+                    var checkoutRequestId = checkout.checkoutRequestId;
+                    payload.mpesa_checkout_request_id = checkoutRequestId || null;
+                    payload.status = completed ? 'completed' : 'pending';
+                    return updateSaleMetadata(supabaseClient, row, {
+                        payload: payload,
+                        checkout_request_id: checkoutRequestId || null,
+                        payment_status: completed ? 'paid' : 'pending'
+                    }, {
+                        mpesa_checkout_request_id: checkoutRequestId || null,
+                        status: completed ? 'completed' : 'pending',
+                        payment_method: 'mpesa',
+                        amount_paid: completed ? amountPaid : 0
+                    }).then(function (updated) {
+                        row = Object.assign(row, updated, {
+                            id: String(row.id),
+                            _id: String(row.id),
+                            sales_id: String(row.sales_id || row.id),
+                            status: completed ? 'completed' : 'pending',
+                            payment_method: 'mpesa',
+                            amount_paid: completed ? amountPaid : 0,
+                            change_due: 0,
+                            checkout_request_id: checkoutRequestId || null,
+                            mpesa_checkout_request_id: checkoutRequestId || null
+                        });
+                        cacheMpesaCheckout(row.id, {
+                            checkoutRequestId: checkoutRequestId,
+                            message: response.message || 'M-Pesa request sent.'
+                        });
+                        return row;
+                    });
+                });
+            }).then(function (savedSale) {
+                savedSale.id = String(savedSale.id || id);
+                savedSale._id = String(savedSale.id);
+                savedSale.sales_id = String(savedSale.sales_id || savedSale.id);
+                savedSale.name = String(savedSale.customer_name || payload.customer_name || '');
+                savedSale.phone = String(savedSale.customer_phone || payload.customer_phone || '');
+                savedSale.customer_balance = Number(savedSale.customer_balance) || 0;
+                savedSale.country_sort = savedSale.country_sort || '';
+                savedSale.sms = savedSale.sms === true;
+                savedSale.whatsapp = savedSale.whatsapp === true;
+                savedSale.print = savedSale.print === true;
+                savedSale.mail = savedSale.mail === true;
+                savedSale.payment_method = paymentMethod;
+                savedSale.amount_paid = paymentMethod === 'mpesa' && savedSale.status !== 'completed' ? 0 : amountPaid;
+                savedSale.change_due = paymentMethod === 'cash' ? changeDue : 0;
+                savedSale.status = savedSale.status || (paymentMethod === 'mpesa' ? 'pending' : 'completed');
+                return { type: 'success', data: savedSale, message: 'Sale saved.' };
+            });
         });
     }
 
