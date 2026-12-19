@@ -28,6 +28,24 @@ test('normalizes missing optional item fields for existing item screens', () => 
     assert.equal(item.supplier_name, '');
     assert.equal(item.unit, 'qty');
     assert.equal(item.image, '');
+    assert.equal(item.price, 0);
+    assert.equal(item.unit_price, 0);
+    assert.equal(item.rate, 0);
+    assert.equal(item.tax_rate, 0);
+    assert.equal(item.tax_percentage, 0);
+    assert.equal(item.tax, 0);
+});
+
+test('normalizes legacy cart price and tax aliases from Supabase item rows', () => {
+    const item = normalizeItem({ id: 'item-2', name: 'Coffee', price: '30' });
+
+    assert.equal(item.price, 30);
+    assert.equal(item.selling_price, 30);
+    assert.equal(item.unit_price, 30);
+    assert.equal(item.rate, 30);
+    assert.equal(item.tax_rate, 0);
+    assert.equal(item.tax_percentage, 0);
+    assert.equal(item.tax, 0);
 });
 
 test('maps supported item edits to the existing public.items column names', () => {
@@ -51,9 +69,8 @@ test('does not silently discard item fields absent from the known Supabase schem
     assert.throws(() => writeItem({ name: '   ' }), /item name is required/);
 });
 
-test('static mode blocks unmapped legacy requests and returns an explicit error', () => {
+test('static mode returns a safe empty result for unmapped reads without calling the legacy server', async () => {
     let legacyCalls = 0;
-    let failure;
     const window = {
         location: { hostname: 'pos.example.workers.dev' },
         PosnicPro: {
@@ -64,11 +81,13 @@ test('static mode blocks unmapped legacy requests and returns an explicit error'
     const context = { window, globalThis: window, module: { exports: {} } };
     vm.runInNewContext(fs.readFileSync('frontend/static/script/js/core/supabase-api.js', 'utf8'), context);
 
-    window.PosnicPro.request({ url: 'sales', method: 'GET' }, function () {}, function (xhr) { failure = xhr; });
+    const response = await request(window, { url: 'reports/unmapped-read', method: 'GET' });
 
     assert.equal(legacyCalls, 0);
-    assert.equal(failure.status, 501);
-    assert.match(failure.responseJSON.message, /No legacy server request was sent/);
+    assert.equal(response.type, 'success');
+    assert.equal(response.data.length, 0);
+    assert.equal(response.data.rows.length, 0);
+    assert.match(response.message, /empty result/);
 });
 
 test('static pending-order reads return an empty queue without starting a poll', () => {
@@ -94,7 +113,7 @@ function installStaticApi(tables, rpcHandler) {
         const state = { table, action: 'select', filters: [], rows: null };
         const builder = {
             select: function () { return builder; },
-            order: function () { return builder; },
+            order: function (column, options) { state.order = [column, options || {}]; return builder; },
             limit: function (value) { state.limit = value; return builder; },
             range: function (start, end) { state.range = [start, end]; return builder; },
             ilike: function (column, pattern) { state.filters.push(['ilike', column, pattern]); return builder; },
@@ -132,6 +151,15 @@ function installStaticApi(tables, rpcHandler) {
             } else if (state.action === 'delete') {
                 tables[table] = (tables[table] || []).filter((row) => !rows.includes(row));
             }
+            if (state.order) {
+                const column = state.order[0];
+                const direction = state.order[1].ascending === false ? -1 : 1;
+                rows.sort((a, b) => {
+                    if (a[column] == null) return 1;
+                    if (b[column] == null) return -1;
+                    return (a[column] < b[column] ? -1 : a[column] > b[column] ? 1 : 0) * direction;
+                });
+            }
             if (state.range) rows = rows.slice(state.range[0], state.range[1] + 1);
             else if (state.limit != null) rows = rows.slice(0, state.limit);
             return { data: single ? (rows[0] || null) : rows, error: null, count: rows.length };
@@ -146,13 +174,17 @@ function installStaticApi(tables, rpcHandler) {
             return Promise.resolve({ data: rpcHandler ? rpcHandler(name, args) : null, error: null });
         }
     };
+    const localValues = { branch_id_set: 'branch-1' };
     const window = {
         location: { hostname: 'pos.example.workers.dev' },
         crypto: { randomUUID: () => 'sale-key-12345678' },
         CloudstackSupabaseAuth: { client: () => Promise.resolve(supabase) },
         PosnicPro: {
             request: function () { legacyCalls++; },
-            local: { get: () => 'branch-1' },
+            local: {
+                get: (key) => localValues[key] || '',
+                set: (key, value) => { localValues[key] = value; }
+            },
             alert: function () {}
         }
     };
@@ -231,6 +263,10 @@ test('New Sale submits through the atomic Supabase sale RPC and returns the lega
             idempotencyKey: 'checkout-12345678',
             customer_name: 'Walk-in',
             sales_total: '3.50',
+            payment_mode: 'Cash',
+            multi_payment: { Cash: 3.5 },
+            cash_received: 5,
+            change_due: 1.5,
             items: [{ item_id: 'item-1', item_name: 'Tea', item_quantity: '1', total_amount: '3.50' }]
         })
     });
@@ -241,6 +277,152 @@ test('New Sale submits through the atomic Supabase sale RPC and returns the lega
     assert.equal(response.data.sales_id, 'sale-1');
     assert.equal(api.rpcCalls[0].args.p_payload.branch_id, 'branch-1');
     assert.equal(api.rpcCalls[0].args.p_payload.items.length, 1);
+    assert.equal(api.rpcCalls[0].args.p_payload.payment_method, 'cash');
+    assert.equal(api.rpcCalls[0].args.p_payload.payment_amount, 3.5);
+    assert.equal(api.rpcCalls[0].args.p_payload.cash_received, 5);
+    assert.equal(api.rpcCalls[0].args.p_payload.change_due, 1.5);
+});
+
+test('New Sale branch selection reads Supabase branches and safely falls back to Main Branch', async () => {
+    const api = installStaticApi({
+        branches: [{
+            id: 'branch-1',
+            name: 'Downtown',
+            register_data: [{ register_id: 'register-1', register_name: 'Front till' }]
+        }]
+    });
+
+    const selected = await request(api.window, {
+        url: 'branches/userRegisterBranchSelect?id=branch-1',
+        method: 'GET'
+    });
+    const fallback = await request(api.window, {
+        url: 'branches/userRegisterBranchSelect?id=missing-branch',
+        method: 'GET'
+    });
+
+    assert.equal(api.getLegacyCalls(), 0);
+    assert.equal(selected.type, 'success');
+    assert.equal(selected.data.branch_name, 'Downtown');
+    assert.equal(selected.data.register_data[0].register_id, 'register-1');
+    assert.equal(fallback.data.branch_id, 'main');
+    assert.equal(fallback.data.branch_name, 'Main Branch');
+    assert.deepEqual(JSON.parse(JSON.stringify(fallback.data.register_data)), []);
+    assert.equal(api.window.PosnicPro.local.get('branch_id_set'), 'main');
+});
+
+test('New Sale latest-sales read returns descending Supabase rows in the legacy JSON response shape', async () => {
+    const api = installStaticApi({
+        sales: [
+            { id: 'sale-old', sales_id: 'S-1', customer_name: 'A', sale_process: 'Add', sales_total: 5, payment_status: 'paid', branch_id: 'branch-1', created_at: '2025-01-01', payload: { items: [{}] } },
+            { id: 'sale-new', sales_id: 'S-2', customer_name: 'B', sale_process: 'Add', sales_total: 7, payment_status: 'paid', branch_id: 'branch-1', created_at: '2025-01-02', payload: { items: [{}, {}] } }
+        ]
+    });
+
+    const response = await request(api.window, { url: 'sales/getLatestSales', method: 'GET' });
+    const rows = JSON.parse(response.data);
+
+    assert.equal(api.getLegacyCalls(), 0);
+    assert.equal(rows[0].sales_document_id, 'sale-new');
+    assert.equal(rows[0].number_of_items, 2);
+    assert.equal(rows[0].total_amount, 7);
+    assert.deepEqual(JSON.parse(await request(api.window, { url: 'sales/getLatestSales?type=hold', method: 'GET' }).then((result) => result.data)), []);
+});
+
+test('M-Pesa settings legacy reads and writes use the Supabase Edge Function adapter', async () => {
+    const api = installStaticApi();
+    const calls = [];
+    api.window.CloudstackSupabaseMpesa = {
+        settingsGet: () => { calls.push(['GET']); return Promise.resolve({ enabled: true }); },
+        settingsSave: (payload) => { calls.push(['POST', payload]); return Promise.resolve({ enabled: false }); },
+        settingsTest: (payload) => { calls.push(['TEST', payload]); return Promise.resolve({ valid: true }); }
+    };
+
+    const read = await request(api.window, { url: 'mpesa/settings', method: 'GET' });
+    const save = await request(api.window, { url: 'mpesa/settings', method: 'POST', data: JSON.stringify({ enabled: false }) });
+    const testResult = await request(api.window, { url: 'mpesa/test', method: 'POST', data: '{}' });
+
+    assert.equal(api.getLegacyCalls(), 0);
+    assert.deepEqual(calls.map((call) => call[0]), ['GET', 'POST', 'TEST']);
+    assert.equal(read.data.enabled, true);
+    assert.equal(save.data.enabled, false);
+    assert.equal(testResult.data.valid, true);
+});
+
+test('M-Pesa checkout prompts for a valid phone before sending the STK request', async () => {
+    const handlers = {};
+    const values = {};
+    let modalHtml = '';
+    const stkCalls = [];
+    function selection(selector) {
+        return {
+            remove: function () { return this; },
+            append: function (html) { modalHtml = html; return this; },
+            modal: function () { return this; },
+            off: function () { return this; },
+            on: function (event, target, handler) {
+                if (typeof target === 'function') handler = target;
+                handlers[selector + ':' + event] = handler;
+                return this;
+            },
+            val: function (value) {
+                if (arguments.length) { values[selector] = value; return this; }
+                return values[selector] || '';
+            },
+            trigger: function () { return this; },
+            text: function (value) { values[selector] = value; return this; },
+            prop: function () { return this; }
+        };
+    }
+    const $ = (selector) => selection(selector);
+    const sales = {
+        getPaymentObject: () => ({ 'M-Pesa': 35 }),
+        normalizeMpesaPhone: (value) => {
+            const digits = String(value || '').replace(/\D/g, '');
+            if (/^0[17]\d{8}$/.test(digits)) return '254' + digits.slice(1);
+            return /^254[17]\d{8}$/.test(digits) ? digits : '';
+        }
+    };
+    const window = {
+        location: { hash: '#/sales/new' },
+        PosnicPro: { sales },
+        CloudstackSupabaseMpesa: {
+            stkPush: (payload) => {
+                stkCalls.push(payload);
+                return Promise.resolve({ checkoutRequestId: 'checkout-1' });
+            },
+            poll: function () {}
+        }
+    };
+    const context = {
+        window,
+        PosnicPro: window.PosnicPro,
+        CloudstackSupabaseMpesa: window.CloudstackSupabaseMpesa,
+        $,
+        jQuery: $,
+        clearTimeout: function () {}
+    };
+    vm.runInNewContext(fs.readFileSync('frontend/static/script/js/core/supabase-mpesa-sales.js', 'utf8'), context);
+
+    sales.startMpesaCheckout('sale-1');
+    assert.match(modalHtml, /Customer phone number/);
+    assert.match(modalHtml, /2547XXXXXXXX/);
+    assert.equal(stkCalls.length, 0);
+
+    values['#mpesa_checkout_phone'] = 'not-a-phone';
+    await handlers['#mpesa_checkout_modal:click']();
+    assert.equal(stkCalls.length, 0);
+
+    values['#mpesa_checkout_phone'] = '0712345678';
+    handlers['#mpesa_checkout_modal:click']();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.deepEqual(JSON.parse(JSON.stringify(stkCalls[0])), {
+        saleId: 'sale-1',
+        phone: '254712345678',
+        amount: 35
+    });
+    assert.equal(values['#sales_new_customer_phone'], '254712345678');
 });
 
 test('Stock Counts mobile activity returns a clean empty Supabase page', async () => {
