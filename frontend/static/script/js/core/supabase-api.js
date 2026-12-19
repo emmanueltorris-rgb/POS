@@ -18,12 +18,19 @@
         var id = row.id == null ? row._id : row.id;
         if (id == null) return null;
         var name = row.name == null ? (row.item_name == null ? '' : row.item_name) : row.name;
+        var sellingPrice = row.selling_price == null ? 0 : row.selling_price;
         var item = Object.assign({}, row, {
             id: id,
             _id: String(id),
             name: String(name),
             item_type: row.item_type == null ? (row.item_kind || '') : row.item_type,
-            selling_price: row.selling_price == null ? 0 : row.selling_price,
+            price: sellingPrice,
+            selling_price: sellingPrice,
+            unit_price: sellingPrice,
+            rate: sellingPrice,
+            tax_rate: 0,
+            tax_percentage: 0,
+            tax: 0,
             track_inventory: row.track_inventory == null ? row.track_stock === true : row.track_inventory === true,
             available_quantity: row.available_quantity == null
                 ? (row.opening_stock == null ? 0 : row.opening_stock)
@@ -473,6 +480,29 @@
 
         if (path === 'sales/pendingOnlineOrders' && method === 'GET') {
             if (typeof callback === 'function') callback({ type: 'success', data: [], calls: [] });
+            return true;
+        }
+
+        if (path === 'branches/userRegisterBranchSelect' && method === 'GET') {
+            if (typeof callback === 'function') {
+                callback({
+                    type: 'success',
+                    data: {
+                        id: 'main',
+                        name: 'Main Branch',
+                        branch_id: 'main',
+                        branch_name: 'Main Branch',
+                        cash_register_enable: false,
+                        register_data: [],
+                        open_register: null
+                    }
+                });
+            }
+            return true;
+        }
+
+        if (path === 'sales/getLatestSales' && method === 'GET') {
+            if (typeof callback === 'function') callback({ type: 'success', data: '[]' });
             return true;
         }
 
