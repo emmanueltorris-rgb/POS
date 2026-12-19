@@ -41,14 +41,6 @@ create table if not exists public.customers (
   created_at timestamptz not null default now()
 );
 
-create table if not exists public.branches (
-  id text primary key,
-  name text not null default 'Main Branch',
-  cash_register_enable boolean not null default false,
-  register_data jsonb not null default '[]'::jsonb,
-  created_at timestamptz not null default now()
-);
-
 alter table public.items add column if not exists category_id text;
 
 create table if not exists public.sales (
@@ -66,10 +58,6 @@ create table if not exists public.sales (
   tax numeric not null default 0,
   discount numeric not null default 0,
   payment_mode text not null default '',
-  payment_method text not null default '',
-  payment_amount numeric not null default 0,
-  cash_received numeric not null default 0,
-  change_due numeric not null default 0,
   payment_description text not null default '',
   payment_status text not null default 'recorded',
   mpesa_receipt_number text,
@@ -90,10 +78,6 @@ create table if not exists public.sales (
 
 alter table public.sales add column if not exists mpesa_receipt_number text;
 alter table public.sales add column if not exists checkout_request_id text;
-alter table public.sales add column if not exists payment_method text not null default '';
-alter table public.sales add column if not exists payment_amount numeric not null default 0;
-alter table public.sales add column if not exists cash_received numeric not null default 0;
-alter table public.sales add column if not exists change_due numeric not null default 0;
 
 create table if not exists public.sale_items (
   id uuid primary key default gen_random_uuid(),
@@ -188,12 +172,6 @@ declare
   v_stock numeric;
   v_track_stock boolean;
   v_payment_mode text := coalesce(v_payload->>'payment_mode', '');
-  v_payment_method text := coalesce(nullif(v_payload->>'payment_method', ''), '');
-  v_payment_amount numeric := coalesce(nullif(v_payload->>'payment_amount', '')::numeric, 0);
-  v_cash_received numeric := coalesce(nullif(v_payload->>'cash_received', '')::numeric, 0);
-  v_change_due numeric := coalesce(nullif(v_payload->>'change_due', '')::numeric, 0);
-  v_sales_total numeric := coalesce(nullif(v_payload->>'sales_total', '')::numeric, 0);
-  v_payment_status text;
   v_key text := nullif(v_payload->>'idempotencyKey', '');
 begin
   if auth.uid() is null then
@@ -208,30 +186,6 @@ begin
   if v_key is null then
     raise exception 'A sale submission ID is required.';
   end if;
-
-  if v_payment_method = '' then
-    v_payment_method := case
-      when regexp_replace(lower(v_payment_mode), '[^a-z]', '', 'g') like '%mpesa%' then 'mpesa'
-      when regexp_replace(lower(v_payment_mode), '[^a-z]', '', 'g') = 'cash' then 'cash'
-      else lower(v_payment_mode)
-    end;
-  end if;
-  if not (v_payload ? 'payment_amount') then
-    select coalesce(sum(
-      case when value ~ '^[0-9]+([.][0-9]+)?$' then value::numeric else 0 end
-    ), 0)
-    into v_payment_amount
-    from jsonb_each_text(
-      case when jsonb_typeof(v_payload->'multi_payment') = 'object'
-        then v_payload->'multi_payment' else '{}'::jsonb end
-    );
-  end if;
-  v_payment_status := case
-    when v_payment_method = 'mpesa' then 'pending'
-    when v_sales_total > 0 and v_payment_amount >= v_sales_total then 'paid'
-    when v_payment_amount > 0 then 'partial'
-    else 'unpaid'
-  end;
 
   select * into v_existing from public.sales where idempotency_key = v_key;
   if found then
@@ -254,9 +208,8 @@ begin
   insert into public.sales (
     id, sales_id, idempotency_key, branch_id, customer_id, customer_name,
     customer_address, customer_phone, customer_email, sales_total,
-    sales_sub_total, tax, discount, payment_mode, payment_method, payment_amount,
-    cash_received, change_due, payment_description, payment_status, unpaid,
-    multi_payment, register_id, tip_amount, sale_date,
+    sales_sub_total, tax, discount, payment_mode, payment_description,
+    payment_status, unpaid, multi_payment, register_id, tip_amount, sale_date,
     sale_process, table_number, person_count, dine_type, source_quote_id, payload
   ) values (
     v_sale_uuid, v_sale_uuid::text, v_key, coalesce(v_payload->>'branch_id', ''),
@@ -267,8 +220,8 @@ begin
     coalesce(nullif(v_payload->>'sales_sub_total', '')::numeric, 0),
     coalesce(nullif(v_payload->>'tax', '')::numeric, 0),
     coalesce(nullif(v_payload->>'payment_descriptiondiscount', '')::numeric, 0),
-    v_payment_mode, v_payment_method, v_payment_amount, v_cash_received, v_change_due,
-    coalesce(v_payload->>'payment_description', ''), v_payment_status,
+    v_payment_mode, coalesce(v_payload->>'payment_description', ''),
+    case when regexp_replace(lower(v_payment_mode), '[^a-z]', '', 'g') like '%mpesa%' then 'pending' else 'recorded' end,
     coalesce(v_payload->>'unpaid', 'false'),
     coalesce(v_payload->'multi_payment', '{}'::jsonb),
     coalesce(v_payload->>'register_id', ''),
@@ -489,8 +442,6 @@ begin
   end if;
   update public.sales
   set payment_status = 'paid',
-      payment_method = 'mpesa',
-      payment_amount = sales_total,
       mpesa_receipt_number = p_receipt,
       checkout_request_id = p_checkout_request_id
   where id::text = p_sale_id or sales_id = p_sale_id
@@ -507,7 +458,6 @@ grant select, insert, update, delete on table public.items to authenticated;
 grant select, insert, update, delete on table public.store_tax_settings to authenticated;
 grant select, insert, update, delete on table public.categories to authenticated;
 grant select, insert, update, delete on table public.customers to authenticated;
-grant select, insert, update, delete on table public.branches to authenticated;
 grant select, insert, update, delete on table public.sales to authenticated;
 grant select, insert, update, delete on table public.sale_items to authenticated;
 grant select, insert, update, delete on table public.inventory_operations to authenticated;
@@ -521,7 +471,6 @@ alter table public.items enable row level security;
 alter table public.store_tax_settings enable row level security;
 alter table public.categories enable row level security;
 alter table public.customers enable row level security;
-alter table public.branches enable row level security;
 alter table public.sales enable row level security;
 alter table public.sale_items enable row level security;
 alter table public.inventory_operations enable row level security;
@@ -542,10 +491,6 @@ create policy categories_authenticated_manage on public.categories
 
 drop policy if exists customers_authenticated_manage on public.customers;
 create policy customers_authenticated_manage on public.customers
-  for all to authenticated using (true) with check (true);
-
-drop policy if exists branches_authenticated_manage on public.branches;
-create policy branches_authenticated_manage on public.branches
   for all to authenticated using (true) with check (true);
 
 drop policy if exists sales_authenticated_manage on public.sales;
@@ -578,8 +523,4 @@ create policy mpesa_transactions_authenticated_read on public.mpesa_transactions
 
 insert into public.store_tax_settings (id, tax_system, apply_default_tax, default_tax_rate_id)
 values (1, 'none', false, null)
-on conflict (id) do nothing;
-
-insert into public.branches (id, name, cash_register_enable, register_data)
-values ('main', 'Main Branch', false, '[]'::jsonb)
 on conflict (id) do nothing;

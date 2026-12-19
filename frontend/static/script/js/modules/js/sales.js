@@ -4458,7 +4458,12 @@ PosnicPro.sales.addSale = {
             if (partial_check === 'true' || $('#wallet_balance').is(':checked')) {
                 return rejectMpesaCheckout(PosnicPro.i18n.t('lang_mpesa_no_partial_wallet', 'M-Pesa cannot be combined with a partial payment or wallet balance.'));
             }
-            if (mpesaPhone) $('#sales_new_customer_phone').val(mpesaPhone);
+            if (!mpesaPhone) {
+                var invalidPhoneMessage = PosnicPro.i18n.t('lang_mpesa_phone_invalid', 'Enter a valid Kenyan phone number starting with 07, 01 or 254.');
+                $('#sales_new_customer_phone').focus();
+                return rejectMpesaCheckout(invalidPhoneMessage);
+            }
+            $('#sales_new_customer_phone').val(mpesaPhone);
             $('#unpaid_payment_toggle').prop('checked', false);
             partial_check = 'false';
         }
@@ -4605,22 +4610,6 @@ PosnicPro.sales.addSale = {
             } else {
                 payment_mode_val = $('.payment_mode').val();
             }
-            var paymentModeNames = Object.keys(payments);
-            var paymentMethodCode = isMpesaCheckout ? 'mpesa' : (paymentModeNames.length === 1
-                ? String(paymentModeNames[0]).replace(/[^a-z]/gi, '').toLowerCase()
-                : paymentModeNames.length > 1 ? 'mixed'
-                    : String(payment_mode_val || '').replace(/[^a-z]/gi, '').toLowerCase());
-            if (paymentMethodCode.indexOf('mpesa') !== -1) paymentMethodCode = 'mpesa';
-            else if (paymentMethodCode === 'cash') paymentMethodCode = 'cash';
-            var cashReceived = paymentMethodCode === 'cash'
-                ? (Number(String($('#tendered_amount').val() || '').replace(/,/g, '')) || 0)
-                : 0;
-            var cashPaid = paymentModeNames.reduce(function (total, mode) {
-                return String(mode).replace(/[^a-z]/gi, '').toLowerCase() === 'cash'
-                    ? total + (Number(payments[mode]) || 0) : total;
-            }, 0);
-            var tenderedTotal = Number(String($('#tendered_payment').text() || '').replace(/,/g, '')) || cashPaid;
-            var cashChange = paymentMethodCode === 'cash' ? Math.max(0, cashReceived - tenderedTotal) : 0;
             let register_id = PosnicPro.sales.saleRegisterId();
             var isKotNewSale = (PosnicPro.sales.saleProcess === 'KOT');
             var newSaleTableNumber = '';
@@ -4673,9 +4662,6 @@ PosnicPro.sales.addSale = {
                     tax: parseFloat(String($("#tax").text() || '').replace(/,/g, '')),
                     payment_descriptiondiscount: String($("#discount_sale_amount").text() || '').replace(/,/g, ''),
                     payment_mode: payment_mode_val,
-                    payment_method: paymentMethodCode,
-                    cash_received: cashReceived,
-                    change_due: cashChange,
                     payment_description: $('#payment_description').val(),
                     sales_description: $('#sales_description').val(),
                     discount_description: $('#discount_description').val(),

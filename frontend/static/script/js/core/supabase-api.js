@@ -18,28 +18,12 @@
         var id = row.id == null ? row._id : row.id;
         if (id == null) return null;
         var name = row.name == null ? (row.item_name == null ? '' : row.item_name) : row.name;
-        var firstNumber = function (values) {
-            for (var index = 0; index < values.length; index++) {
-                if (values[index] == null || String(values[index]).trim() === '') continue;
-                var numeric = Number(values[index]);
-                if (Number.isFinite(numeric)) return numeric;
-            }
-            return 0;
-        };
-        var price = firstNumber([row.selling_price, row.price, row.unit_price, row.rate]);
-        var taxRate = firstNumber([row.tax_rate, row.tax_percentage, row.tax]);
         var item = Object.assign({}, row, {
             id: id,
             _id: String(id),
             name: String(name),
             item_type: row.item_type == null ? (row.item_kind || '') : row.item_type,
-            price: price,
-            selling_price: price,
-            unit_price: price,
-            rate: price,
-            tax_rate: taxRate,
-            tax_percentage: taxRate,
-            tax: taxRate,
+            selling_price: row.selling_price == null ? 0 : row.selling_price,
             track_inventory: row.track_inventory == null ? row.track_stock === true : row.track_inventory === true,
             available_quantity: row.available_quantity == null
                 ? (row.opening_stock == null ? 0 : row.opening_stock)
@@ -371,37 +355,6 @@
     function createSale(payload) {
         payload = Object.assign({}, payload || {});
         if (!Array.isArray(payload.items) || !payload.items.length) return Promise.reject(new Error('Add at least one item to the sale.'));
-        var payments = payload.multi_payment && typeof payload.multi_payment === 'object' && !Array.isArray(payload.multi_payment)
-            ? payload.multi_payment : {};
-        var paymentEntries = Object.keys(payments).map(function (mode) {
-            return { mode: mode, amount: Number(payments[mode]) || 0 };
-        }).filter(function (entry) { return entry.amount > 0; });
-        var paymentModes = paymentEntries.map(function (entry) {
-            var mode = String(entry.mode).replace(/[^a-z]/gi, '').toLowerCase();
-            return mode === 'mpesa' ? 'mpesa' : mode === 'cash' ? 'cash' : mode;
-        });
-        var paymentMethod = String(payload.payment_method || '').trim().toLowerCase();
-        if (!paymentMethod) {
-            paymentMethod = paymentModes.length > 1 ? 'mixed' : paymentModes[0] || '';
-        }
-        if (!paymentMethod) {
-            var requestedMode = String(payload.payment_mode || '').replace(/[^a-z]/gi, '').toLowerCase();
-            paymentMethod = requestedMode.indexOf('mpesa') !== -1 ? 'mpesa' : requestedMode || '';
-        }
-        var paymentAmount = Number(payload.payment_amount);
-        if (!Number.isFinite(paymentAmount)) {
-            paymentAmount = paymentEntries.reduce(function (total, entry) { return total + entry.amount; }, 0);
-        }
-        var cashReceived = Number(payload.cash_received);
-        if (!Number.isFinite(cashReceived)) cashReceived = paymentMethod === 'cash' ? paymentAmount : 0;
-        var changeDue = Number(payload.change_due);
-        if (!Number.isFinite(changeDue)) {
-            changeDue = paymentMethod === 'cash' ? Math.max(0, cashReceived - paymentAmount) : 0;
-        }
-        payload.payment_method = paymentMethod;
-        payload.payment_amount = paymentAmount;
-        payload.cash_received = cashReceived;
-        payload.change_due = changeDue;
         if (!payload.idempotencyKey) {
             if (!window.crypto || typeof window.crypto.randomUUID !== 'function') {
                 return Promise.reject(new Error('Secure sale submission IDs are unavailable in this browser.'));
@@ -431,106 +384,6 @@
             row.mail = row.mail === true;
             return { type: 'success', data: row, message: 'Sale saved.' };
         });
-    }
-
-    function branchRegisterSelection(data) {
-        data = data || {};
-        var requestedId = String(data.id || data.branch_id || data.branchId || currentBranchId() || 'main');
-        return client().then(function (supabase) {
-            return supabase.from('branches').select('*').eq('id', requestedId).maybeSingle();
-        }).then(function (result) {
-            if (result.error) throw result.error;
-            var branch = result.data;
-            if (!branch && requestedId !== 'main') {
-                return client().then(function (supabase) {
-                    return supabase.from('branches').select('*').eq('id', 'main').maybeSingle();
-                }).then(function (fallback) {
-                    if (fallback.error) throw fallback.error;
-                    return fallback.data;
-                });
-            }
-            return branch;
-        }).then(function (branch) {
-            branch = branch || { id: 'main', name: 'Main Branch' };
-            var branchId = String(branch.id || requestedId || 'main');
-            var registers = Array.isArray(branch.register_data) ? branch.register_data
-                : Array.isArray(branch.registers) ? branch.registers
-                    : Array.isArray(branch.register) ? branch.register : [];
-            if (window.PosnicPro && window.PosnicPro.local
-                && typeof window.PosnicPro.local.set === 'function') {
-                window.PosnicPro.local.set('branch_id_set', branchId);
-                window.PosnicPro.local.set('branch_id', branchId);
-            }
-            return {
-                cash_register_enable: branch.cash_register_enable === true,
-                branch_id: branchId,
-                branch_name: String(branch.name || branch.branch_name || 'Main Branch'),
-                register_data: registers.map(function (register) {
-                    return {
-                        register_id: String(register.register_id || register.id || register._id || ''),
-                        register_name: String(register.register_name || register.name || '')
-                    };
-                }),
-                open_register: null
-            };
-        });
-    }
-
-    function latestSales(data) {
-        data = data || {};
-        var holdOnly = String(data.type || '') === 'hold';
-        var branchId = currentBranchId();
-        return client().then(function (supabase) {
-            var query = supabase.from('sales')
-                .select('id,sales_id,customer_name,sale_process,sales_total,payment_status,created_at,updated_at,payload,branch_id');
-            if (branchId) query = query.eq('branch_id', branchId);
-            if (holdOnly) query = query.eq('sale_process', 'Hold');
-            else query = query.in('sale_process', ['Add', 'Edit', 'Hold']);
-            return query.order('created_at', { ascending: false }).limit(holdOnly ? 20 : 6);
-        }).then(function (result) {
-            if (result.error) throw result.error;
-            var rows = (result.data || []).map(function (sale) {
-                var payload = sale.payload && typeof sale.payload === 'object' ? sale.payload : {};
-                var lines = Array.isArray(payload.items) ? payload.items : [];
-                return {
-                    sales_document_id: String(sale.id || sale.sales_id || ''),
-                    sales_id: String(sale.sales_id || sale.id || ''),
-                    customer_name: String(sale.customer_name || ''),
-                    sale_process: String(sale.sale_process || 'Add'),
-                    number_of_items: Number(sale.number_of_items) || lines.length,
-                    total_amount: Number(sale.sales_total || sale.total_amount) || 0,
-                    payment_status: String(sale.payment_status || 'unpaid'),
-                    parked_at: sale.updated_at || sale.created_at || null
-                };
-            });
-            return JSON.stringify(rows);
-        });
-    }
-
-    function safeEmptyReadData() {
-        var empty = [];
-        empty.list = [];
-        empty.rows = [];
-        empty.suggestions = [];
-        empty.register_data = [];
-        empty.branch_data = [];
-        empty.currencies = [];
-        empty.payments = [];
-        empty.enabled = false;
-        empty.cash_register_enable = false;
-        empty.open_register = null;
-        empty.total = 0;
-        empty.count = 0;
-        empty.status = 'online';
-        return empty;
-    }
-
-    function edgeSettings(method, payload, test) {
-        var mpesa = window.CloudstackSupabaseMpesa;
-        if (!mpesa) return Promise.reject(new Error('Supabase M-Pesa functions are unavailable.'));
-        if (method === 'GET') return mpesa.settingsGet();
-        if (test) return mpesa.settingsTest(payload);
-        return mpesa.settingsSave(payload);
     }
 
     function completeMpesaSale(data) {
@@ -620,42 +473,6 @@
 
         if (path === 'sales/pendingOnlineOrders' && method === 'GET') {
             if (typeof callback === 'function') callback({ type: 'success', data: [], calls: [] });
-            return true;
-        }
-
-        if (path === 'branches/userRegisterBranchSelect' && method === 'GET') {
-            respond(branchRegisterSelection(data), callback, failure, function (result) {
-                return { type: 'success', data: result };
-            });
-            return true;
-        }
-
-        if (path === 'sales/getLatestSales' && method === 'GET') {
-            respond(latestSales(data), callback, failure, function (rows) {
-                return { type: 'success', data: rows };
-            });
-            return true;
-        }
-
-        if (path === 'setting/getPaymentAll' && method === 'GET') {
-            if (typeof callback === 'function') callback({
-                type: 'success',
-                data: [{ payment_id: 'cash', payment_value: 'Cash', enabled: true }]
-            });
-            return true;
-        }
-
-        if (path === 'mpesa/settings' && ['GET', 'POST', 'PUT'].includes(method)) {
-            respond(edgeSettings(method, data, false), callback, failure, function (result) {
-                return { type: 'success', data: result };
-            });
-            return true;
-        }
-
-        if (path === 'mpesa/test' && method === 'POST') {
-            respond(edgeSettings('POST', data, true), callback, failure, function (result) {
-                return { type: 'success', data: result };
-            });
             return true;
         }
 
@@ -800,17 +617,6 @@
             return true;
         }
 
-        if (method === 'GET') {
-            if (typeof callback === 'function') {
-                callback({
-                    type: 'success',
-                    data: safeEmptyReadData(),
-                    message: 'No Supabase read is configured for this endpoint; an empty result was returned.'
-                });
-            }
-            return true;
-        }
-
         var message = 'This feature is not connected to Supabase yet (' + method + ' ' + path + '). No legacy server request was sent.';
         if (typeof failure === 'function') failure(requestError(message));
         else if (window.PosnicPro && typeof window.PosnicPro.alert === 'function') window.PosnicPro.alert('error', message);
@@ -826,11 +632,8 @@
         createSale: createSale,
         completeMpesaSale: completeMpesaSale,
         saleItems: saleItems,
-        latestSales: latestSales,
-        branchRegisterSelection: branchRegisterSelection,
         getInventoryOperations: getInventoryOperations,
         normalizeItem: normalizeItem,
-        safeEmptyReadData: safeEmptyReadData,
         _staticRequest: staticRequest
     };
     window.CloudstackSupabaseApi = api;
@@ -846,7 +649,6 @@
     if (typeof module === 'object' && module.exports) module.exports = {
         normalizeItem: normalizeItem,
         writeItem: writeItem,
-        safeEmptyReadData: safeEmptyReadData,
         operationRow: operationRow
     };
 })(typeof window === 'undefined' ? globalThis : window);
