@@ -253,38 +253,282 @@
             return supabase.from('categories').select('*');
         }).then(function (result) {
             if (result.error) throw result.error;
-            return (result.data || []).map(function (row) {
-                return {
-                    id: row.id == null ? '' : String(row.id),
-                    category_name: String(row.name == null ? (row.category_name || '') : row.name),
-                    category_img: row.image == null ? (row.category_img || '') : row.image,
-                    sort_order: Number(row.sort_order) || 0
-                };
-            }).filter(function (row) { return row.id && row.category_name; })
+            return (result.data || []).map(normalizeCategory).filter(Boolean)
                 .sort(function (a, b) { return a.sort_order - b.sort_order || a.category_name.localeCompare(b.category_name); });
+        });
+    }
+
+    function searchCategories(query) {
+        query = String(query || '').trim();
+        return client().then(function (supabase) {
+            var request = supabase.from('categories').select('*').order('sort_order', { ascending: true })
+                .order('name', { ascending: true }).limit(200);
+            if (query) request = request.ilike('name', '%' + escapedSearch(query) + '%');
+            return request;
+        }).then(function (result) {
+            if (result.error) throw result.error;
+            return (result.data || []).map(normalizeCategory).filter(Boolean);
+        });
+    }
+
+    function normalizeCategory(row) {
+        if (!row || typeof row !== 'object') return null;
+        var id = row.id == null ? row._id : row.id;
+        var name = row.name == null ? (row.category_name || '') : row.name;
+        if (id == null || !String(name).trim()) return null;
+        var image = row.image == null ? (row.category_img || row.category_image || 'category.svg') : row.image;
+        return Object.assign({}, row, {
+            id: String(id),
+            _id: String(id),
+            name: String(name),
+            category_name: String(name),
+            image: String(image || 'category.svg'),
+            category_img: String(image || 'category.svg'),
+            sort_order: Number(row.sort_order) || 0,
+            discount_amount: Number(row.discount_amount) || 0,
+            discount_percentage: Number(row.discount_percentage) || 0,
+            description: row.description == null ? '' : String(row.description),
+            created_date: row.created_date == null ? (row.created_at || '') : row.created_date,
+            updated_date: row.updated_date == null ? (row.updated_at || '') : row.updated_date,
+            tile_color: row.tile_color == null ? '' : String(row.tile_color),
+            tile_shape: row.tile_shape == null ? '' : String(row.tile_shape),
+            items_count: row.items_count == null ? 0 : Number(row.items_count) || 0
+        });
+    }
+
+    function writeCategory(values, requireName) {
+        values = values || {};
+        var payload = {};
+        var name = values.name == null ? values.category_name : values.name;
+        var image = values.image == null
+            ? (values.category_image == null ? (values.category_img == null ? values.category_logo : values.category_img) : values.category_image)
+            : values.image;
+        if (name !== undefined) payload.name = String(name == null ? '' : name).trim();
+        if (image !== undefined) payload.image = String(image == null ? '' : image);
+        if (values.sort_order !== undefined) payload.sort_order = Number(values.sort_order) || 0;
+        if (requireName && !payload.name) throw new Error('A category name is required.');
+        if (Object.prototype.hasOwnProperty.call(payload, 'name') && !payload.name) throw new Error('A category name is required.');
+        return payload;
+    }
+
+    function categoryFilterTerms(value) {
+        if (value && typeof value === 'object' && value.$regex != null) {
+            var pattern = String(value.$regex);
+            var lookaheads = pattern.match(/\(\?=\.\*[^)]*\)/g);
+            if (lookaheads && lookaheads.length) {
+                return lookaheads.map(function (part) {
+                    return part.replace(/^\(\?=\.\*/, '').replace(/\)$/, '').replace(/\\(.)/g, '$1');
+                }).filter(Boolean);
+            }
+            return [pattern.replace(/^\^|\$$/g, '').replace(/\\(.)/g, '$1')].filter(Boolean);
+        }
+        return value == null ? [] : [String(value)].filter(Boolean);
+    }
+
+    function applyEntityFilters(query, filters, columns) {
+        filters = typeof filters === 'string' ? parseData(filters) : filters;
+        if (!filters || typeof filters !== 'object' || Array.isArray(filters)) return query;
+        if (filters._id != null && String(filters._id)) return query.eq('id', filters._id);
+        Object.keys(columns).forEach(function (key) {
+            if (filters[key] == null || filters[key] === '') return;
+            var terms = categoryFilterTerms(filters[key]);
+            terms.forEach(function (term) {
+                var exact = filters[key] && typeof filters[key] === 'object'
+                    && String(filters[key].$regex || '').charAt(0) === '^'
+                    && String(filters[key].$regex || '').slice(-1) === '$';
+                query = query.ilike(columns[key], exact ? term : '%' + escapedSearch(term) + '%');
+            });
+        });
+        return query;
+    }
+
+    function listCategoryRecords(options) {
+        options = options || {};
+        var page = Math.max(1, Number(options.page) || 1);
+        var limit = Math.min(500, Math.max(1, Number(options.limit) || 25));
+        return client().then(function (supabase) {
+            var query = supabase.from('categories').select('*', { count: 'exact' });
+            query = applyEntityFilters(query, options.filters, { name: 'name' });
+            return query.order('sort_order', { ascending: true })
+                .order('name', { ascending: true })
+                .range((page - 1) * limit, page * limit - 1);
+        }).then(function (result) {
+            if (result.error) throw result.error;
+            var rows = (result.data || []).map(normalizeCategory).filter(Boolean);
+            return { list: rows, total: result.count == null ? rows.length : result.count };
+        });
+    }
+
+    function getCategory(id) {
+        if (id == null || String(id).trim() === '') return Promise.reject(new Error('A category ID is required.'));
+        return client().then(function (supabase) {
+            return supabase.from('categories').select('*').eq('id', id).maybeSingle();
+        }).then(function (result) {
+            if (result.error) throw result.error;
+            var category = normalizeCategory(result.data);
+            if (!category) throw new Error('Category not found.');
+            return category;
+        });
+    }
+
+    function createCategory(values) {
+        var payload = writeCategory(values, true);
+        return client().then(function (supabase) {
+            return supabase.from('categories').insert(payload).select('*').single();
+        }).then(function (result) {
+            if (result.error) throw result.error;
+            var category = normalizeCategory(result.data);
+            if (!category) throw new Error('Supabase did not return the saved category.');
+            return category;
+        });
+    }
+
+    function updateCategory(id, values) {
+        if (id == null || String(id).trim() === '') return Promise.reject(new Error('A category ID is required.'));
+        var payload = writeCategory(values, false);
+        if (!Object.keys(payload).length) return getCategory(id);
+        return client().then(function (supabase) {
+            return supabase.from('categories').update(payload).eq('id', id).select('*').maybeSingle();
+        }).then(function (result) {
+            if (result.error) throw result.error;
+            var category = normalizeCategory(result.data);
+            if (!category) throw new Error('Category not found.');
+            return category;
+        });
+    }
+
+    function deleteCategories(ids) {
+        ids = Array.isArray(ids) ? ids.filter(function (id) { return id != null && String(id) !== ''; }) : [];
+        if (!ids.length) return Promise.reject(new Error('Select at least one category to delete.'));
+        return client().then(function (supabase) {
+            return supabase.from('categories').delete().in('id', ids).select('id');
+        }).then(function (result) {
+            if (result.error) throw result.error;
+            return result.data || [];
+        });
+    }
+
+    function normalizeCustomer(row) {
+        if (!row || typeof row !== 'object') return null;
+        var id = row.id == null ? row._id : row.id;
+        if (id == null) return null;
+        var balance = Number(row.balance) || 0;
+        return Object.assign({}, row, {
+            id: String(id),
+            _id: String(id),
+            customer_id: String(id),
+            name: String(row.name || ''),
+            phone: row.phone == null ? '' : String(row.phone),
+            email: row.email == null ? '' : String(row.email),
+            address: row.address == null ? '' : String(row.address),
+            balance: balance,
+            partial_balance: balance > 0,
+            state: row.state == null ? '' : String(row.state),
+            country: row.country == null ? '' : String(row.country),
+            gst_type: row.gst_type == null ? '' : String(row.gst_type),
+            gst_number: row.gst_number == null ? '' : String(row.gst_number)
+        });
+    }
+
+    function writeCustomer(values, requireName) {
+        values = values || {};
+        var payload = {};
+        ['name', 'phone', 'email', 'address'].forEach(function (key) {
+            if (values[key] !== undefined) payload[key] = String(values[key] == null ? '' : values[key]).trim();
+        });
+        if (values.balance !== undefined) {
+            var balance = Number(values.balance);
+            if (!Number.isFinite(balance)) throw new Error('Customer balance must be a valid number.');
+            payload.balance = balance;
+        }
+        if (requireName && !payload.name) throw new Error('A customer name is required.');
+        if (Object.prototype.hasOwnProperty.call(payload, 'name') && !payload.name) throw new Error('A customer name is required.');
+        return payload;
+    }
+
+    function listCustomers(options) {
+        options = options || {};
+        var page = Math.max(1, Number(options.page) || 1);
+        var limit = Math.min(500, Math.max(1, Number(options.limit) || 25));
+        return client().then(function (supabase) {
+            var query = supabase.from('customers').select('*', { count: 'exact' });
+            query = applyEntityFilters(query, options.filters, {
+                name: 'name',
+                phone: 'phone',
+                email: 'email',
+                address: 'address'
+            });
+            return query.order('name', { ascending: true })
+                .range((page - 1) * limit, page * limit - 1);
+        }).then(function (result) {
+            if (result.error) throw result.error;
+            var rows = (result.data || []).map(normalizeCustomer).filter(Boolean);
+            return { list: rows, total: result.count == null ? rows.length : result.count };
+        });
+    }
+
+    function getCustomer(id) {
+        if (id == null || String(id).trim() === '') return Promise.reject(new Error('A customer ID is required.'));
+        return client().then(function (supabase) {
+            return supabase.from('customers').select('*').eq('id', id).maybeSingle();
+        }).then(function (result) {
+            if (result.error) throw result.error;
+            var customer = normalizeCustomer(result.data);
+            if (!customer) throw new Error('Customer not found.');
+            return customer;
+        });
+    }
+
+    function createCustomer(values) {
+        var payload = writeCustomer(values, true);
+        return client().then(function (supabase) {
+            return supabase.from('customers').insert(payload).select('*').single();
+        }).then(function (result) {
+            if (result.error) throw result.error;
+            var customer = normalizeCustomer(result.data);
+            if (!customer) throw new Error('Supabase did not return the saved customer.');
+            return customer;
+        });
+    }
+
+    function updateCustomer(id, values) {
+        if (id == null || String(id).trim() === '') return Promise.reject(new Error('A customer ID is required.'));
+        var payload = writeCustomer(values, false);
+        if (!Object.keys(payload).length) return getCustomer(id);
+        return client().then(function (supabase) {
+            return supabase.from('customers').update(payload).eq('id', id).select('*').maybeSingle();
+        }).then(function (result) {
+            if (result.error) throw result.error;
+            var customer = normalizeCustomer(result.data);
+            if (!customer) throw new Error('Customer not found.');
+            return customer;
+        });
+    }
+
+    function deleteCustomers(ids) {
+        ids = Array.isArray(ids) ? ids.filter(function (id) { return id != null && String(id) !== ''; }) : [];
+        if (!ids.length) return Promise.reject(new Error('Select at least one customer to delete.'));
+        return client().then(function (supabase) {
+            return supabase.from('customers').delete().in('id', ids).select('id');
+        }).then(function (result) {
+            if (result.error) throw result.error;
+            return result.data || [];
         });
     }
 
     function searchCustomers(query) {
         query = String(query || '').trim();
         return client().then(function (supabase) {
-            var request = supabase.from('customers').select('*').order('name', { ascending: true }).limit(20);
-            if (query) request = request.ilike('name', '%' + escapedSearch(query) + '%');
+            var request = supabase.from('customers').select('*').order('name', { ascending: true })
+                .limit(20);
+            if (query) {
+                var pattern = '%' + escapedSearch(query) + '%';
+                request = request.or('name.ilike.' + pattern + ',phone.ilike.' + pattern + ',email.ilike.' + pattern);
+            }
             return request;
         }).then(function (result) {
             if (result.error) throw result.error;
-            return (result.data || []).map(function (row) {
-                return Object.assign({}, row, {
-                    id: row.id == null ? '' : String(row.id),
-                    customer_id: row.id == null ? '' : String(row.id),
-                    name: String(row.name || ''),
-                    phone: row.phone == null ? '' : String(row.phone),
-                    email: row.email == null ? '' : String(row.email),
-                    address: row.address == null ? '' : String(row.address),
-                    balance: Number(row.balance) || 0,
-                    partial_balance: Number(row.balance) > 0
-                });
-            }).filter(function (row) { return row.id && row.name; });
+            return (result.data || []).map(normalizeCustomer).filter(function (row) { return row && row.name; });
         });
     }
 
@@ -945,9 +1189,114 @@
             return true;
         }
 
+        if (path === 'categories/getCategoryAjaxList' && method === 'GET') {
+            respond(searchCategories(data.query), callback, failure, function (rows) {
+                return { type: 'success', suggestions: rows };
+            });
+            return true;
+        }
+
+        if (path === 'categories/getCategoryDetails' && method === 'GET') {
+            respond(getCategory(data.id), callback, failure, function (category) {
+                return { type: 'success', data: category };
+            });
+            return true;
+        }
+
+        if (path === 'categories' && method === 'GET') {
+            respond(listCategoryRecords(data), callback, failure, function (result) {
+                return { type: 'success', data: result };
+            });
+            return true;
+        }
+
+        if (path === 'categories' && method === 'POST') {
+            respond(createCategory(data), callback, failure, function (category) {
+                return { type: 'success', data: category.id, message: 'Category saved.' };
+            });
+            return true;
+        }
+
+        if ((path === 'categories/delete' || path === 'categories') && method === 'DELETE') {
+            respond(deleteCategories(data.data), callback, failure, function (rows) {
+                return { type: 'success', data: rows, message: 'Category deleted.' };
+            });
+            return true;
+        }
+
+        if (parts[0] === 'categories' && parts.length === 2 && method === 'GET') {
+            respond(getCategory(decodeURIComponent(parts[1])), callback, failure, function (category) {
+                return { type: 'success', data: category };
+            });
+            return true;
+        }
+
+        if (parts[0] === 'categories' && parts.length === 2 && method === 'PUT') {
+            respond(updateCategory(decodeURIComponent(parts[1]), data), callback, failure, function (category) {
+                return { type: 'success', data: category.id, message: 'Category saved.' };
+            });
+            return true;
+        }
+
+        if (parts[0] === 'categories' && parts.length === 2 && method === 'DELETE') {
+            respond(deleteCategories([decodeURIComponent(parts[1])]), callback, failure, function (rows) {
+                return { type: 'success', data: rows, message: 'Category deleted.' };
+            });
+            return true;
+        }
+
         if (path === 'customers/getCustomersAjaxList' && method === 'GET') {
             respond(searchCustomers(data.query), callback, failure, function (rows) {
                 return { type: 'success', suggestions: rows };
+            });
+            return true;
+        }
+
+        if (path === 'customers/getCustomerDetails' && method === 'GET') {
+            respond(getCustomer(data.id), callback, failure, function (customer) {
+                return { type: 'success', data: customer };
+            });
+            return true;
+        }
+
+        if (path === 'customers' && method === 'GET') {
+            respond(listCustomers(data), callback, failure, function (result) {
+                return { type: 'success', data: result };
+            });
+            return true;
+        }
+
+        if (path === 'customers' && method === 'POST') {
+            respond(createCustomer(data), callback, failure, function (customer) {
+                return { type: 'success', data: customer, message: 'Customer saved.' };
+            });
+            return true;
+        }
+
+        if ((path === 'customers/delete' || path === 'customers') && method === 'DELETE') {
+            respond(deleteCustomers(data.data), callback, failure, function (rows) {
+                return { type: 'success', data: rows, message: 'Customer deleted.' };
+            });
+            return true;
+        }
+
+        if (parts[0] === 'customers' && parts.length === 2 && method === 'GET') {
+            respond(getCustomer(decodeURIComponent(parts[1])), callback, failure, function (customer) {
+                return { type: 'success', data: customer };
+            });
+            return true;
+        }
+
+        if (parts[0] === 'customers' && parts.length === 2 && method === 'PUT') {
+            respond(updateCustomer(decodeURIComponent(parts[1]), data), callback, failure, function (customer) {
+                return { type: 'success', data: customer, message: 'Customer saved.' };
+            });
+            return true;
+        }
+
+        if (parts[0] === 'customers' && parts.length === 2 && method === 'DELETE') {
+            respond(deleteCustomers([decodeURIComponent(parts[1])]), callback, failure, function (rows) {
+                return { type: 'success', data: rows, message: 'Customer deleted.' };
             });
             return true;
         }
