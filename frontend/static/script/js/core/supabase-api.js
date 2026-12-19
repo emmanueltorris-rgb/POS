@@ -17,23 +17,35 @@
         if (!row || typeof row !== 'object') return null;
         var id = row.id == null ? row._id : row.id;
         if (id == null) return null;
-        return Object.assign({}, row, {
+        var name = row.name == null ? (row.item_name == null ? '' : row.item_name) : row.name;
+        var item = Object.assign({}, row, {
             id: id,
             _id: String(id),
-            name: row.name == null ? '' : String(row.name),
+            name: String(name),
             item_type: row.item_type == null ? (row.item_kind || '') : row.item_type,
             selling_price: row.selling_price == null ? 0 : row.selling_price,
             track_inventory: row.track_inventory == null ? row.track_stock === true : row.track_inventory === true,
             available_quantity: row.available_quantity == null
                 ? (row.opening_stock == null ? 0 : row.opening_stock)
                 : row.available_quantity,
-            itemid: row.itemid == null ? (row.sku_id == null ? '' : row.sku_id) : row.itemid,
+            itemid: row.itemid == null ? (row.sku_id == null ? (row.sku == null ? '' : row.sku) : row.sku_id) : row.itemid,
             tax_id: row.tax_id == null ? (row.tax_rate_id == null ? '' : row.tax_rate_id) : row.tax_id,
+            category_id: row.category_id == null ? '' : String(row.category_id),
             category_name: row.category_name == null ? '' : row.category_name,
             supplier_name: row.supplier_name == null ? '' : row.supplier_name,
             unit: row.unit == null ? 'qty' : row.unit,
             image: row.image == null ? '' : row.image
         });
+        item.item_id = String(id);
+        item.product_id = String(id);
+        item.item_name = item.name;
+        item.negative_stock = row.negative_stock === true || row.negative_stock === 'true';
+        item.available_for_sale = row.available_for_sale !== false;
+        item.barcode_id = row.barcode_id == null ? '' : String(row.barcode_id);
+        item.items_expiry_date = row.items_expiry_date == null ? null : row.items_expiry_date;
+        item.tax_name = row.tax_name == null ? '' : row.tax_name;
+        item.tax_fields = Array.isArray(row.tax_fields) ? row.tax_fields : [];
+        return item;
     }
 
     function writeItem(values) {
@@ -49,7 +61,8 @@
             opening_stock: 'opening_stock',
             available_quantity: 'opening_stock',
             tax_rate_id: 'tax_rate_id',
-            tax_id: 'tax_rate_id'
+            tax_id: 'tax_rate_id',
+            category_id: 'category_id'
         };
         var result = {};
         Object.keys(values).forEach(function (key) {
@@ -166,8 +179,278 @@
     }
 
     function parseData(value) {
-        if (typeof value !== 'string') return value || {};
-        try { return JSON.parse(value); } catch (_) { return {}; }
+        if (typeof value !== 'string') return value && typeof value === 'object' ? value : {};
+        try { return JSON.parse(value); } catch (_) {
+            return parseQuery(value);
+        }
+    }
+
+    function parseQuery(value) {
+        var result = {};
+        String(value || '').replace(/^\?/, '').split('&').forEach(function (pair) {
+            if (!pair) return;
+            var split = pair.indexOf('=');
+            var key = split < 0 ? pair : pair.slice(0, split);
+            var entry = split < 0 ? '' : pair.slice(split + 1);
+            key = decodeURIComponent(key.replace(/\+/g, ' '));
+            result[key] = decodeURIComponent(entry.replace(/\+/g, ' '));
+        });
+        return result;
+    }
+
+    function requestData(params) {
+        var query = String(params.url || '').split('?')[1] || '';
+        return Object.assign(parseQuery(query), parseData(params.data));
+    }
+
+    function escapedSearch(value) {
+        return String(value || '').replace(/[\\%_]/g, '\\$&');
+    }
+
+    function currentBranchId() {
+        return window.PosnicPro && window.PosnicPro.local
+            ? String(window.PosnicPro.local.get('branch_id_set') || '')
+            : '';
+    }
+
+    function saleItems(options) {
+        options = options || {};
+        var limit = Math.min(100, Math.max(1, Number(options.limit) || 20));
+        var offset = Math.max(0, Number(options.offset) || 0);
+        var search = String(options.query || '').trim();
+        var barcodeSearch = options.type === 'barcode';
+        return client().then(function (supabase) {
+            var query = supabase.from('items').select('*', { count: 'exact' });
+            if (search && !barcodeSearch) query = query.ilike('name', '%' + escapedSearch(search) + '%');
+            if (options.categoryId) query = query.eq('category_id', options.categoryId);
+            query = query.order('name', { ascending: true });
+            if (barcodeSearch) return query.limit(2000);
+            if (options.paginate) return query.range(offset, offset + limit - 1);
+            return query.limit(Math.min(2000, Math.max(limit, Number(options.maxRows) || limit)));
+        }).then(function (result) {
+            if (result.error) throw result.error;
+            var rows = (result.data || []).map(normalizeItem).filter(Boolean);
+            if (barcodeSearch && search) {
+                var normalized = search.toLowerCase();
+                rows = rows.filter(function (row) {
+                    var values = [row.barcode_id, row.barcode, row.itemid, row.sku, row.plu_code];
+                    return values.some(function (value) { return String(value || '').toLowerCase() === normalized; });
+                });
+            }
+            return { rows: rows, total: result.count == null ? rows.length : result.count };
+        });
+    }
+
+    function listCategories() {
+        return client().then(function (supabase) {
+            return supabase.from('categories').select('*');
+        }).then(function (result) {
+            if (result.error) throw result.error;
+            return (result.data || []).map(function (row) {
+                return {
+                    id: row.id == null ? '' : String(row.id),
+                    category_name: String(row.name == null ? (row.category_name || '') : row.name),
+                    category_img: row.image == null ? (row.category_img || '') : row.image,
+                    sort_order: Number(row.sort_order) || 0
+                };
+            }).filter(function (row) { return row.id && row.category_name; })
+                .sort(function (a, b) { return a.sort_order - b.sort_order || a.category_name.localeCompare(b.category_name); });
+        });
+    }
+
+    function searchCustomers(query) {
+        query = String(query || '').trim();
+        return client().then(function (supabase) {
+            var request = supabase.from('customers').select('*').order('name', { ascending: true }).limit(20);
+            if (query) request = request.ilike('name', '%' + escapedSearch(query) + '%');
+            return request;
+        }).then(function (result) {
+            if (result.error) throw result.error;
+            return (result.data || []).map(function (row) {
+                return Object.assign({}, row, {
+                    id: row.id == null ? '' : String(row.id),
+                    customer_id: row.id == null ? '' : String(row.id),
+                    name: String(row.name || ''),
+                    phone: row.phone == null ? '' : String(row.phone),
+                    email: row.email == null ? '' : String(row.email),
+                    address: row.address == null ? '' : String(row.address),
+                    balance: Number(row.balance) || 0,
+                    partial_balance: Number(row.balance) > 0
+                });
+            }).filter(function (row) { return row.id && row.name; });
+        });
+    }
+
+    function operationRow(row) {
+        if (!row) return null;
+        return {
+            operationId: String(row.id),
+            mode: String(row.mode || 'count'),
+            state: String(row.state || 'prepared'),
+            reason: String(row.reason || ''),
+            createdAt: row.created_at || null,
+            actor: String(row.actor || ''),
+            lines: Array.isArray(row.lines) ? row.lines : [],
+            applied: Array.isArray(row.applied) ? row.applied : [],
+            approvalRequired: row.approval_required === true,
+            cancellation: row.cancellation || null,
+            canRecount: row.mode === 'count' && row.state === 'conflict',
+            canCancel: ['prepared', 'conflict'].includes(row.state)
+        };
+    }
+
+    function createInventoryOperation(data) {
+        data = data || {};
+        var modes = ['count', 'receive', 'damage', 'loss'];
+        if (!modes.includes(data.mode) || !Array.isArray(data.lines) || !data.lines.length || data.lines.length > 200) {
+            return Promise.reject(new Error('Use a supported operation with between 1 and 200 inventory lines.'));
+        }
+        var id = String(data.id || (window.crypto && window.crypto.randomUUID ? window.crypto.randomUUID() : ''));
+        if (!/^[a-zA-Z0-9_-]{12,80}$/.test(id)) return Promise.reject(new Error('A valid inventory operation ID is required.'));
+        var reason = String(data.reason || '').trim();
+        if (!reason || reason.length > 500) return Promise.reject(new Error('An inventory reason is required.'));
+        var unique = new Set();
+        var linePromises = data.lines.map(function (line) {
+            var itemId = String(line && line.itemId || '');
+            var quantity = Number(line && line.quantity);
+            if (!itemId || unique.has(itemId) || !Number.isSafeInteger(quantity) || quantity < 0
+                || quantity > 999999999 || (data.mode !== 'count' && quantity === 0)) {
+                return Promise.reject(new Error('Inventory lines must have unique item IDs and valid quantities.'));
+            }
+            unique.add(itemId);
+            return getItem(itemId).then(function (item) {
+                if (!item.track_inventory) throw new Error('Item is not configured for stock operations.');
+                return {
+                    itemId: itemId,
+                    name: item.name,
+                    quantity: quantity,
+                    expected: Math.round(Number(item.available_quantity || 0) * 1000),
+                    reason: String(line.reason || reason),
+                    revision: line.revision || null
+                };
+            });
+        });
+        return Promise.all(linePromises).then(function (lines) {
+            return client().then(function (supabase) {
+                var payload = {
+                    id: id,
+                    client_id: id,
+                    branch_id: currentBranchId(),
+                    mode: data.mode,
+                    state: 'prepared',
+                    reason: reason,
+                    actor: '',
+                    lines: lines,
+                    applied: [],
+                    approval_required: false
+                };
+                return supabase.from('inventory_operations').insert(payload).select('*').single();
+            }).then(function (result) {
+                if (result.error) throw result.error;
+                return operationRow(result.data);
+            });
+        });
+    }
+
+    function createSale(payload) {
+        payload = Object.assign({}, payload || {});
+        if (!Array.isArray(payload.items) || !payload.items.length) return Promise.reject(new Error('Add at least one item to the sale.'));
+        if (!payload.idempotencyKey) {
+            if (!window.crypto || typeof window.crypto.randomUUID !== 'function') {
+                return Promise.reject(new Error('Secure sale submission IDs are unavailable in this browser.'));
+            }
+            payload.idempotencyKey = window.crypto.randomUUID();
+        }
+        if (window.PosnicPro && window.PosnicPro.local) {
+            payload.branch_id = payload.branch_id || window.PosnicPro.local.get('branch_id_set') || '';
+        }
+        return client().then(function (supabase) {
+            return supabase.rpc('create_pos_sale', { p_payload: payload });
+        }).then(function (result) {
+            if (result.error) throw result.error;
+            var row = result.data || {};
+            var id = row.id || row.sales_id;
+            if (!id) throw new Error('Supabase did not return the saved sale.');
+            row.id = String(id);
+            row._id = String(row.id);
+            row.sales_id = String(row.sales_id || row.id);
+            row.name = String(row.customer_name || payload.customer_name || '');
+            row.phone = String(row.customer_phone || payload.customer_phone || '');
+            row.customer_balance = Number(row.customer_balance) || 0;
+            row.country_sort = row.country_sort || '';
+            row.sms = row.sms === true;
+            row.whatsapp = row.whatsapp === true;
+            row.print = row.print === true;
+            row.mail = row.mail === true;
+            return { type: 'success', data: row, message: 'Sale saved.' };
+        });
+    }
+
+    function completeMpesaSale(data) {
+        data = data || {};
+        if (!data.saleId || !data.checkoutRequestId || !data.receipt) {
+            return Promise.reject(new Error('The verified M-Pesa sale details are incomplete.'));
+        }
+        return client().then(function (supabase) {
+            return supabase.rpc('complete_pos_mpesa_sale', {
+                p_sale_id: String(data.saleId),
+                p_checkout_request_id: String(data.checkoutRequestId),
+                p_receipt: String(data.receipt)
+            });
+        }).then(function (result) {
+            if (result.error) throw result.error;
+            if (!result.data || !result.data.id) throw new Error('Supabase did not return the updated sale.');
+            return result.data;
+        });
+    }
+
+    function getInventoryOperations(data) {
+        data = data || {};
+        var query = client().then(function (supabase) {
+            var request = supabase.from('inventory_operations').select('*')
+                .eq('branch_id', currentBranchId())
+                .order('id', { ascending: true }).limit(51);
+            if (data.after) request = request.gt('id', data.after);
+            if (data.status === 'complete' || data.status === 'cancelled') request = request.eq('state', data.status);
+            else if (data.status === 'attention') request = request.not('state', 'in', '(complete,cancelled)');
+            return request;
+        });
+        return query.then(function (result) {
+            if (result.error) throw result.error;
+            var rows = result.data || [];
+            var page = rows.slice(0, 50).map(operationRow);
+            return { rows: page, next: rows.length > 50 ? page[page.length - 1].operationId : null };
+        });
+    }
+
+    function cancelInventoryOperation(id, reason) {
+        reason = String(reason || '').trim();
+        return client().then(function (supabase) {
+            return supabase.rpc('cancel_inventory_operation', {
+                p_operation_id: id,
+                p_branch_id: currentBranchId(),
+                p_reason: reason
+            });
+        }).then(function (result) {
+            if (result.error) throw result.error;
+            var row = operationRow(result.data);
+            if (!row) throw new Error('Supabase did not return the cancelled inventory operation.');
+            return row;
+        });
+    }
+
+    function confirmInventoryOperation(id) {
+        return client().then(function (supabase) {
+            return supabase.rpc('confirm_inventory_operation', {
+                p_operation_id: id,
+                p_branch_id: currentBranchId()
+            });
+        }).then(function (result) {
+            if (result.error) throw result.error;
+            var row = operationRow(result.data);
+            if (!row) throw new Error('Supabase did not return the updated inventory operation.');
+            return row;
+        });
     }
 
     function respond(promise, callback, failure, map) {
@@ -186,11 +469,104 @@
         var method = String(params.method || 'GET').toUpperCase();
         var path = String(params.url || '').replace(/^\/+/, '').split('?')[0].replace(/\/+$/, '');
         var parts = path.split('/');
-        var data = parseData(params.data);
+        var data = requestData(params);
 
         if (path === 'sales/pendingOnlineOrders' && method === 'GET') {
             if (typeof callback === 'function') callback({ type: 'success', data: [], calls: [] });
             return true;
+        }
+
+        if (path === 'sales' && method === 'POST') {
+            respond(createSale(data), callback, failure, function (result) { return result; });
+            return true;
+        }
+
+        if (path === 'sales/mpesa/supabase-complete' && method === 'POST') {
+            respond(completeMpesaSale(data), callback, failure, function (sale) {
+                return { type: 'success', data: sale, message: 'M-Pesa payment verified.' };
+            });
+            return true;
+        }
+
+        if (path === 'items/getOnlineItemsAjaxList' && method === 'GET') {
+            respond(saleItems({ query: data.query, type: data.type, limit: data.limit, maxRows: 1000 }), callback, failure, function (result) {
+                return { type: 'success', suggestions: result.rows };
+            });
+            return true;
+        }
+
+        if (path === 'items/onlineSalesItemsAjaxLists' && method === 'GET') {
+            var offset = Number(data.offset) || 0;
+            var limit = Number(data.limit) || 48;
+            respond(saleItems({
+                query: '',
+                limit: limit,
+                offset: offset,
+                categoryId: data.category_id,
+                paginate: true
+            }), callback, failure, function (result) {
+                var next = offset + result.rows.length < result.total ? offset + result.rows.length : null;
+                return {
+                    type: 'success',
+                    data: result.rows,
+                    nextOffset: next,
+                    next_offset: next
+                };
+            });
+            return true;
+        }
+
+        if (path === 'categories/getCategoriesWithValidItems' && method === 'GET') {
+            respond(listCategories(), callback, failure, function (rows) {
+                return { type: 'success', data: rows };
+            });
+            return true;
+        }
+
+        if (path === 'customers/getCustomersAjaxList' && method === 'GET') {
+            respond(searchCustomers(data.query), callback, failure, function (rows) {
+                return { type: 'success', suggestions: rows };
+            });
+            return true;
+        }
+
+        if (path === 'mobile/v1/inventory/operations' && method === 'GET') {
+            respond(getInventoryOperations(data), callback, failure, function (result) {
+                return result;
+            });
+            return true;
+        }
+
+        if (path === 'mobile/v1/inventory/operations' && method === 'POST') {
+            respond(createInventoryOperation(data), callback, failure, function (result) {
+                return result;
+            });
+            return true;
+        }
+
+        if (parts[0] === 'mobile' && parts[1] === 'v1' && parts[2] === 'inventory' && parts[3] === 'operations' && parts[4]) {
+            var operationId = decodeURIComponent(parts[4]);
+            if (parts.length === 5 && method === 'GET') {
+                respond(client().then(function (supabase) {
+                    return supabase.from('inventory_operations').select('*')
+                        .eq('id', operationId)
+                        .eq('branch_id', currentBranchId())
+                        .maybeSingle();
+                }).then(function (result) {
+                    if (result.error) throw result.error;
+                    if (!result.data) throw new Error('Inventory operation not found.');
+                    return operationRow(result.data);
+                }), callback, failure, function (row) { return row; });
+                return true;
+            }
+            if (parts.length === 6 && parts[5] === 'cancel' && method === 'POST') {
+                respond(cancelInventoryOperation(operationId, data.reason), callback, failure, function (row) { return row; });
+                return true;
+            }
+            if (parts.length === 6 && parts[5] === 'confirm' && method === 'POST') {
+                respond(confirmInventoryOperation(operationId), callback, failure, function (row) { return row; });
+                return true;
+            }
         }
 
         if (path === 'store/status' && method === 'GET') {
@@ -253,6 +629,10 @@
         createItem: createItem,
         updateItem: updateItem,
         deleteItems: deleteItems,
+        createSale: createSale,
+        completeMpesaSale: completeMpesaSale,
+        saleItems: saleItems,
+        getInventoryOperations: getInventoryOperations,
         normalizeItem: normalizeItem,
         _staticRequest: staticRequest
     };
@@ -266,5 +646,9 @@
         };
     }
 
-    if (typeof module === 'object' && module.exports) module.exports = { normalizeItem: normalizeItem, writeItem: writeItem };
+    if (typeof module === 'object' && module.exports) module.exports = {
+        normalizeItem: normalizeItem,
+        writeItem: writeItem,
+        operationRow: operationRow
+    };
 })(typeof window === 'undefined' ? globalThis : window);
